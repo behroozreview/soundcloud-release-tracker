@@ -1,0 +1,235 @@
+const loginPanel = document.querySelector("#login-panel");
+const dashboard = document.querySelector("#dashboard");
+const loginForm = document.querySelector("#login-form");
+const artistForm = document.querySelector("#artist-form");
+const artistList = document.querySelector("#artist-list");
+const releaseList = document.querySelector("#releases");
+const passwordKey = "release-tracker-password";
+let password = sessionStorage.getItem(passwordKey) || "";
+let sortOrder = "desc";
+
+function setMessage(element, text, isError = false) {
+  element.textContent = text;
+  element.classList.toggle("error", isError);
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${password}`,
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers,
+    },
+  });
+  const result = await response.json();
+  if (!response.ok) {
+    if (response.status === 401) {
+      password = "";
+      sessionStorage.removeItem(passwordKey);
+      showLogin();
+    }
+    throw new Error(result.error || "Request failed.");
+  }
+  return result;
+}
+
+function showLogin() {
+  loginPanel.hidden = false;
+  dashboard.hidden = true;
+  document.querySelector("#password").focus();
+}
+
+async function unlock(candidate) {
+  const previous = password;
+  password = candidate;
+  try {
+    await api("/api/artists");
+    sessionStorage.setItem(passwordKey, password);
+    loginPanel.hidden = true;
+    dashboard.hidden = false;
+    await refreshDashboard();
+  } catch (error) {
+    password = previous;
+    throw error;
+  }
+}
+
+function mondayFor(date) {
+  const monday = new Date(`${date}T00:00:00.000Z`);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  return monday.toISOString().slice(0, 10);
+}
+
+function setCurrentWeek() {
+  document.querySelector("#week").value = mondayFor(new Date().toISOString().slice(0, 10));
+}
+
+async function loadArtists() {
+  const artists = await api("/api/artists");
+  document.querySelector("#artist-count").textContent =
+    `${artists.length} ${artists.length === 1 ? "artist" : "artists"}`;
+  artistList.replaceChildren();
+  if (artists.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "artist-empty";
+    empty.textContent = "Your watchlist is empty. Add an artist to get started.";
+    artistList.append(empty);
+    return;
+  }
+  for (const artist of artists) {
+    const item = document.createElement("li");
+    item.className = "artist-chip";
+    const name = document.createElement("a");
+    name.href = artist.permalink_url;
+    name.target = "_blank";
+    name.rel = "noreferrer";
+    name.textContent = artist.username;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "remove-artist";
+    remove.setAttribute("aria-label", `Remove ${artist.username}`);
+    remove.textContent = "×";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm(`Remove ${artist.username} and their stored releases?`)) return;
+      try {
+        await api(`/api/artists/${encodeURIComponent(artist.id)}`, { method: "DELETE" });
+        await refreshDashboard();
+      } catch (error) {
+        setMessage(document.querySelector("#artist-message"), error.message, true);
+      }
+    });
+    item.append(name, remove);
+    artistList.append(item);
+  }
+}
+
+async function loadReleases() {
+  const week = document.querySelector("#week").value;
+  const sort = document.querySelector("#sort").value;
+  const data = await api(
+    `/api/releases?week=${encodeURIComponent(week)}&sort=${sort}&order=${sortOrder}`,
+  );
+  const end = new Date(`${data.week_start}T00:00:00.000Z`);
+  end.setUTCDate(end.getUTCDate() + 6);
+  const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  document.querySelector("#week-caption").textContent =
+    `${dateFormat.format(new Date(`${data.week_start}T00:00:00.000Z`))} – ${dateFormat.format(end)}`;
+  releaseList.replaceChildren();
+  if (data.releases.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.innerHTML = '<span class="empty-icon" aria-hidden="true">♫</span><h3>A quiet week</h3><p>No releases found for this week. Try another week or add an artist.</p>';
+    releaseList.append(empty);
+    return;
+  }
+  for (const release of data.releases) {
+    const card = document.createElement("article");
+    card.className = "release-card";
+    const cover = document.createElement("a");
+    cover.className = "cover";
+    cover.href = release.permalink_url;
+    cover.target = "_blank";
+    cover.rel = "noreferrer";
+    if (release.artwork_url) {
+      const image = document.createElement("img");
+      image.src = release.artwork_url.replace("-large", "-t300x300");
+      image.alt = "";
+      image.loading = "lazy";
+      cover.append(image);
+    } else {
+      cover.textContent = "♫";
+      cover.setAttribute("aria-hidden", "true");
+    }
+    const detail = document.createElement("div");
+    detail.className = "release-detail";
+    const title = document.createElement("a");
+    title.className = "release-title";
+    title.href = release.permalink_url;
+    title.target = "_blank";
+    title.rel = "noreferrer";
+    title.textContent = release.title;
+    const artist = document.createElement("a");
+    artist.className = "release-artist";
+    artist.href = release.artist_url;
+    artist.target = "_blank";
+    artist.rel = "noreferrer";
+    artist.textContent = release.artist_name;
+    const meta = document.createElement("div");
+    meta.className = "release-meta";
+    meta.textContent = `${release.release_type === "album" ? "Album" : "Single"} · ${dateFormat.format(new Date(`${release.release_date}T00:00:00.000Z`))}${release.release_type === "album" ? ` · ${release.track_count} tracks` : ""}`;
+    detail.append(title, artist, meta);
+    const plays = document.createElement("div");
+    plays.className = "plays";
+    const count = document.createElement("strong");
+    count.textContent = Number(release.playback_count).toLocaleString();
+    const label = document.createElement("span");
+    label.textContent = release.release_type === "album" ? "combined plays" : "plays";
+    plays.append(count, label);
+    card.append(cover, detail, plays);
+    releaseList.append(card);
+  }
+}
+
+async function refreshDashboard() {
+  setMessage(document.querySelector("#artist-message"), "");
+  setMessage(document.querySelector("#release-message"), "");
+  await Promise.all([loadArtists(), loadReleases()]);
+}
+
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const message = document.querySelector("#login-error");
+  setMessage(message, "");
+  try {
+    await unlock(new FormData(loginForm).get("password").toString());
+  } catch (error) {
+    setMessage(message, error.message, true);
+  }
+});
+
+artistForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = document.querySelector("#profile");
+  const button = artistForm.querySelector("button");
+  button.disabled = true;
+  setMessage(document.querySelector("#artist-message"), "Resolving artist and checking recent releases…");
+  try {
+    const result = await api("/api/artists", {
+      method: "POST",
+      body: JSON.stringify({ profile: input.value }),
+    });
+    input.value = "";
+    setMessage(document.querySelector("#artist-message"), `Added ${result.artist.username}; found ${result.releases_added} recent releases.`);
+    await refreshDashboard();
+  } catch (error) {
+    setMessage(document.querySelector("#artist-message"), error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelector("#week").addEventListener("change", loadReleases);
+document.querySelector("#sort").addEventListener("change", loadReleases);
+document.querySelector("#order").addEventListener("click", (event) => {
+  sortOrder = sortOrder === "desc" ? "asc" : "desc";
+  event.currentTarget.textContent = sortOrder === "desc" ? "↓" : "↑";
+  event.currentTarget.setAttribute("aria-label", `Sort ${sortOrder === "desc" ? "descending" : "ascending"}`);
+  loadReleases();
+});
+document.querySelector("#logout").addEventListener("click", () => {
+  password = "";
+  sessionStorage.removeItem(passwordKey);
+  showLogin();
+});
+
+setCurrentWeek();
+if (password) {
+  unlock(password).catch(() => {
+    password = "";
+    sessionStorage.removeItem(passwordKey);
+    showLogin();
+  });
+} else {
+  showLogin();
+}

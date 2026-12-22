@@ -1,0 +1,306 @@
+export interface SoundCloudUser {
+  id: string;
+  name: string;
+  username: string;
+  permalink_url: string;
+  avatar_url: string | null;
+}
+
+export interface ReleaseRecord {
+  id: string;
+  artist_id: string;
+  release_type: "single" | "album";
+  title: string;
+  permalink_url: string;
+  artwork_url: string | null;
+  release_date: string;
+  playback_count: number;
+  track_count: number;
+}
+
+interface ApiUser {
+  id?: number | string;
+  urn?: string;
+  username?: string;
+  permalink_url?: string;
+  avatar_url?: string | null;
+}
+
+interface ReleaseDateFields {
+  created_at?: string;
+  release_year?: number;
+  release_month?: number;
+  release_day?: number;
+}
+
+interface ApiTrack extends ReleaseDateFields {
+  id?: number | string;
+  urn?: string;
+  title?: string;
+  permalink_url?: string;
+  artwork_url?: string | null;
+  playback_count?: number;
+}
+
+interface ApiPlaylist extends ReleaseDateFields {
+  id?: number | string;
+  urn?: string;
+  title?: string;
+  permalink_url?: string;
+  artwork_url?: string | null;
+  playlist_type?: string | null;
+  tracks?: ApiTrack[];
+  track_count?: number;
+}
+
+interface Collection<T> {
+  collection?: T[];
+  next_href?: string;
+}
+
+interface Env {
+  SOUNDCLOUD_CLIENT_ID: string;
+  SOUNDCLOUD_CLIENT_SECRET: string;
+}
+
+const API_BASE = "https://api.soundcloud.com";
+const PAGE_LIMIT = 200;
+const MAX_PAGES = 20;
+
+export class SoundCloudError extends Error {
+  constructor(
+    message: string,
+    readonly status = 502,
+  ) {
+    super(message);
+  }
+}
+
+export async function getAccessToken(env: Env): Promise<string> {
+  if (!env.SOUNDCLOUD_CLIENT_ID || !env.SOUNDCLOUD_CLIENT_SECRET) {
+    throw new SoundCloudError("SoundCloud API credentials are not configured.", 503);
+  }
+
+  const credentials = btoa(`${env.SOUNDCLOUD_CLIENT_ID}:${env.SOUNDCLOUD_CLIENT_SECRET}`);
+  const response = await fetch("https://secure.soundcloud.com/oauth/token", {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      Authorization: `Basic ${credentials}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ grant_type: "client_credentials" }),
+  });
+
+  if (!response.ok) {
+    throw new SoundCloudError(`SoundCloud authentication failed (${response.status}).`);
+  }
+
+  const result = (await response.json()) as { access_token?: string };
+  if (!result.access_token) {
+    throw new SoundCloudError("SoundCloud did not return an access token.");
+  }
+  return result.access_token;
+}
+
+async function apiJson<T>(url: string, token: string): Promise<T> {
+  const response = await fetch(url, {
+    headers: { Accept: "application/json; charset=utf-8", Authorization: `OAuth ${token}` },
+  });
+  if (!response.ok) {
+    throw new SoundCloudError(`SoundCloud API request failed (${response.status}).`);
+  }
+  return (await response.json()) as T;
+}
+
+function userFromApi(user: ApiUser): SoundCloudUser {
+  const id = user.urn ?? (user.id === undefined ? undefined : String(user.id));
+  if (!id || !user.username || !user.permalink_url) {
+    throw new SoundCloudError("SoundCloud did not return a valid artist profile.", 422);
+  }
+  return {
+    id,
+    name: user.username,
+    username: user.username,
+    permalink_url: user.permalink_url,
+    avatar_url: user.avatar_url ?? null,
+  };
+}
+
+function validSoundCloudProfileUrl(value: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new SoundCloudError("Enter a SoundCloud artist ID or profile URL.", 400);
+  }
+
+  const hostname = url.hostname.toLowerCase();
+  if (
+    url.protocol !== "https:" ||
+    !["soundcloud.com", "www.soundcloud.com", "on.soundcloud.com"].includes(hostname)
+  ) {
+    throw new SoundCloudError("Only SoundCloud profile URLs are supported.", 400);
+  }
+  return url;
+}
+
+export async function resolveArtist(
+  input: string,
+  env: Env,
+  token?: string,
+): Promise<SoundCloudUser> {
+  const value = input.trim();
+  if (!value) {
+    throw new SoundCloudError("Enter a SoundCloud artist ID or profile URL.", 400);
+  }
+  const accessToken = token ?? (await getAccessToken(env));
+
+  if (/^\d+$/.test(value) || /^soundcloud:users:\d+$/.test(value)) {
+    const user = await apiJson<ApiUser>(
+      `${API_BASE}/users/${encodeURIComponent(value)}`,
+      accessToken,
+    );
+    return userFromApi(user);
+  }
+
+  const profileUrl = validSoundCloudProfileUrl(value);
+  const resolveUrl = new URL(`${API_BASE}/resolve`);
+  resolveUrl.searchParams.set("url", profileUrl.href);
+  const response = await fetch(resolveUrl, {
+    redirect: "manual",
+    headers: { Accept: "application/json; charset=utf-8", Authorization: `OAuth ${accessToken}` },
+  });
+  const location = response.headers.get("Location");
+
+  if (response.status < 300 || response.status > 399 || !location) {
+    throw new SoundCloudError(
+      response.status === 404
+        ? "That SoundCloud profile could not be found."
+        : `SoundCloud could not resolve this URL (${response.status}).`,
+      response.status === 404 ? 404 : 422,
+    );
+  }
+
+  const resourceUrl = new URL(location, API_BASE);
+  if (resourceUrl.origin !== API_BASE || !/^\/users\/[^/]+\/?$/.test(resourceUrl.pathname)) {
+    throw new SoundCloudError("Enter a SoundCloud artist profile URL, not a track or playlist.", 422);
+  }
+  return userFromApi(await apiJson<ApiUser>(resourceUrl.href, accessToken));
+}
+
+function dateForRelease(
+  item: ReleaseDateFields,
+): string | null {
+  if (item.release_year) {
+    const year = String(item.release_year).padStart(4, "0");
+    const month = String(item.release_month ?? 1).padStart(2, "0");
+    const day = String(item.release_day ?? 1).padStart(2, "0");
+    const parsed = new Date(`${year}-${month}-${day}T00:00:00.000Z`);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+  }
+  if (!item.created_at) return null;
+  const parsed = new Date(item.created_at);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
+}
+
+async function collection<T>(
+  url: URL,
+  token: string,
+  cutoff: string,
+  dated: (item: T) => string | null,
+): Promise<T[]> {
+  const items: T[] = [];
+  let nextUrl: string | null = url.href;
+  for (let page = 0; nextUrl && page < MAX_PAGES; page++) {
+    const response: Collection<T> = await apiJson<Collection<T>>(nextUrl, token);
+    const pageItems = response.collection ?? [];
+    items.push(...pageItems);
+    nextUrl = response.next_href ?? null;
+    if (nextUrl && new URL(nextUrl).origin !== API_BASE) {
+      throw new SoundCloudError("SoundCloud returned an invalid pagination URL.");
+    }
+    if (page === MAX_PAGES - 1 && nextUrl) {
+      console.warn(`SoundCloud collection reached the ${MAX_PAGES}-page sync limit.`);
+    }
+  }
+  return items.filter((item) => {
+    const date = dated(item);
+    return date !== null && date >= cutoff;
+  });
+}
+
+export async function fetchArtistReleases(
+  artist: SoundCloudUser,
+  env: Env,
+  now = new Date(),
+  token?: string,
+): Promise<ReleaseRecord[]> {
+  const accessToken = token ?? (await getAccessToken(env));
+  const cutoffDate = new Date(now);
+  cutoffDate.setUTCFullYear(cutoffDate.getUTCFullYear() - 1);
+  const cutoff = cutoffDate.toISOString().slice(0, 10);
+  const userPath = encodeURIComponent(artist.id);
+
+  const tracksUrl = new URL(`${API_BASE}/users/${userPath}/tracks`);
+  tracksUrl.searchParams.set("linked_partitioning", "1");
+  tracksUrl.searchParams.set("limit", String(PAGE_LIMIT));
+  tracksUrl.searchParams.set("sort", "created_at_desc");
+
+  const playlistsUrl = new URL(`${API_BASE}/users/${userPath}/playlists`);
+  playlistsUrl.searchParams.set("linked_partitioning", "1");
+  playlistsUrl.searchParams.set("limit", String(PAGE_LIMIT));
+  playlistsUrl.searchParams.set("show_tracks", "true");
+
+  const [tracks, playlists] = await Promise.all([
+    collection<ApiTrack>(tracksUrl, accessToken, cutoff, dateForRelease),
+    collection<ApiPlaylist>(playlistsUrl, accessToken, cutoff, dateForRelease),
+  ]);
+
+  const albums = playlists.filter((playlist) =>
+    ["album", "compilation"].includes((playlist.playlist_type ?? "").toLowerCase()),
+  );
+  const albumTrackIds = new Set(
+    albums.flatMap((album) =>
+      (album.tracks ?? []).map((track) => track.urn ?? (track.id ? String(track.id) : "")),
+    ),
+  );
+
+  const releases: ReleaseRecord[] = [];
+  for (const track of tracks) {
+    const id = track.urn ?? (track.id ? String(track.id) : null);
+    const releaseDate = dateForRelease(track);
+    if (!id || !track.title || !track.permalink_url || !releaseDate || releaseDate < cutoff) continue;
+    if (albumTrackIds.has(id)) continue;
+    releases.push({
+      id: `track:${id}`,
+      artist_id: artist.id,
+      release_type: "single",
+      title: track.title,
+      permalink_url: track.permalink_url,
+      artwork_url: track.artwork_url ?? null,
+      release_date: releaseDate,
+      playback_count: track.playback_count ?? 0,
+      track_count: 1,
+    });
+  }
+
+  for (const album of albums) {
+    const id = album.urn ?? (album.id ? String(album.id) : null);
+    const releaseDate = dateForRelease(album);
+    if (!id || !album.title || !album.permalink_url || !releaseDate || releaseDate < cutoff) continue;
+    const albumTracks = album.tracks ?? [];
+    releases.push({
+      id: `playlist:${id}`,
+      artist_id: artist.id,
+      release_type: "album",
+      title: album.title,
+      permalink_url: album.permalink_url,
+      artwork_url: album.artwork_url ?? null,
+      release_date: releaseDate,
+      playback_count: albumTracks.reduce((sum, track) => sum + (track.playback_count ?? 0), 0),
+      track_count: album.track_count ?? albumTracks.length,
+    });
+  }
+  return releases;
+}

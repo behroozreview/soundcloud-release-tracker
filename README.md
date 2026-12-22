@@ -1,0 +1,74 @@
+# SoundCloud Release Tracker
+
+A private dashboard that tracks SoundCloud artists' singles and albums from the last year. Releases are refreshed every six hours, with a weekly view sortable by date, artist, title, and plays.
+
+## Why Cloudflare
+
+Cloudflare Workers, D1, and Cron Triggers are a good fit for this small, mostly idle app: the UI and API deploy together, the scheduled collector runs without a separate server, and D1 keeps the release data close to the Worker. D1 is SQLite-compatible and has a free plan. If you later need richer reporting or large-scale analytics, PostgreSQL (for example, Neon or Supabase) would be a sensible alternative.
+
+## SoundCloud API
+
+The app uses SoundCloud's official API and its OAuth 2.1 client-credentials flow for public resources. Register an application in [SoundCloud Your Apps](https://soundcloud.com/you/apps) and provide its client ID and secret as Worker secrets. Do not put these credentials in browser code or commit them to GitHub.
+
+Play counts are the current public totals returned by SoundCloud, not a measurement of plays gained during the week. An album's play count is the sum of the public counts for its tracks. Releases with no explicit release date use the upload/creation date. Album detection uses SoundCloud playlist types `album` and `compilation`; standalone tracks that are included in an album are excluded when their album track list is available. The API returns paginated public collections; each artist sync checks up to 20 pages of tracks and playlists.
+
+## Local development
+
+Requirements: Node.js 20+ and npm.
+
+1. Install dependencies:
+
+   ```sh
+   npm install
+   ```
+
+2. Add local secrets:
+
+   ```sh
+   cp .dev.vars.example .dev.vars
+   ```
+
+   Edit `.dev.vars` and set an app password plus SoundCloud client ID and secret.
+
+3. Apply the schema and run the app:
+
+   ```sh
+   npm run db:migrate:local
+   npm run dev
+   ```
+
+4. Open the local URL shown by Wrangler, then enter the app password.
+
+Run `npm test` and `npm run typecheck` to verify changes.
+
+## Deploy to Cloudflare
+
+1. Create/sign in to a Cloudflare account and install dependencies with `npm install`.
+2. Create the D1 database:
+
+   ```sh
+   npx wrangler d1 create soundcloud-release-tracker
+   ```
+
+3. Put the returned database ID in `wrangler.toml`, replacing `REPLACE_WITH_D1_DATABASE_ID`.
+4. Apply the remote migration:
+
+   ```sh
+   npm run db:migrate:remote
+   ```
+
+5. Set secrets (Wrangler prompts for each value):
+
+   ```sh
+   npx wrangler secret put APP_PASSWORD
+   npx wrangler secret put SOUNDCLOUD_CLIENT_ID
+   npx wrangler secret put SOUNDCLOUD_CLIENT_SECRET
+   ```
+
+6. Deploy:
+
+   ```sh
+   npm run deploy
+   ```
+
+The Worker cron is configured as `0 */6 * * *` (UTC). Cron changes may take several minutes to propagate. The app password protects all API operations; for extra protection, consider placing Cloudflare Access in front of the deployment as well.
