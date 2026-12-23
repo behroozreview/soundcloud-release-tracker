@@ -61,6 +61,89 @@ describe("POST /api/artists", () => {
   });
 });
 
+describe("scheduled artist sync", () => {
+  it("prunes and skips artists at 100 followers, then resumes above 100", async () => {
+    const artistId = "soundcloud:users:123";
+    const artist = {
+      id: artistId,
+      name: "artist",
+      username: "artist",
+      permalink_url: "https://soundcloud.com/artist",
+      avatar_url: null,
+      added_at: "2026-01-01",
+    };
+    const deletedReleasesFor: unknown[][] = [];
+    const statements: string[] = [];
+    let followerCount = 100;
+    const db = {
+      prepare: (sql: string) => {
+        statements.push(sql);
+        let bindings: unknown[] = [];
+        const statement = {
+          bind: (...values: unknown[]) => {
+            bindings = values;
+            return statement;
+          },
+          first: async () => {
+            if (sql.includes("artist_sync_cursor")) return { value: "" };
+            if (sql.includes("COUNT(*)")) return { count: 1 };
+            if (sql.includes("soundcloud_token_cache")) {
+              return { access_token: "test-token", expires_at: Date.now() + 3_600_000 };
+            }
+            return null;
+          },
+          all: async () => ({ results: [artist] }),
+          run: async () => {
+            if (sql.startsWith("DELETE FROM releases")) deletedReleasesFor.push(bindings);
+            return { meta: { changes: 1 } };
+          },
+        };
+        return statement;
+      },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/resolve") {
+        expect(init?.redirect).toBe("manual");
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://api.soundcloud.com/users/123" },
+        });
+      }
+      if (url.pathname === "/users/123") {
+        return Response.json({
+          id: 123,
+          username: "artist",
+          permalink_url: "https://soundcloud.com/artist",
+          followers_count: followerCount,
+        });
+      }
+      if (url.pathname === "/users/123/tracks" || url.pathname === "/users/123/playlists") {
+        return Response.json({ collection: [] });
+      }
+      throw new Error(`Unexpected SoundCloud request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const env = {
+      DB: db,
+      SOUNDCLOUD_CLIENT_ID: "client-id",
+      SOUNDCLOUD_CLIENT_SECRET: "client-secret",
+    } as Parameters<typeof worker.scheduled>[1];
+    const controller = {} as ScheduledController;
+    const context = {} as Parameters<typeof worker.scheduled>[2];
+    await worker.scheduled(controller, env, context);
+    followerCount = 101;
+    await worker.scheduled(controller, env, context);
+
+    const requestedPaths = fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(deletedReleasesFor.filter((bindings) => bindings.length === 1)).toEqual([[artistId]]);
+    expect(requestedPaths.filter((path) => path === "/users/123/tracks")).toHaveLength(1);
+    expect(requestedPaths.filter((path) => path === "/users/123/playlists")).toHaveLength(1);
+    expect(statements.some((sql) => sql.startsWith("INSERT INTO sync_state"))).toBe(true);
+  }, 15_000);
+});
+
 describe("getWeekStart", () => {
   it("returns the Monday for dates throughout a week", () => {
     expect(getWeekStart("2026-12-22")).toBe("2026-12-21");

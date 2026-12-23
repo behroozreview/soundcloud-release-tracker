@@ -269,15 +269,21 @@ async function syncArtists(env: Env, after: string): Promise<{
 
   for (const artist of artists) {
     try {
-      let resolvedArtist: Awaited<ReturnType<typeof resolveArtist>> = {
-        id: artist.id,
-        name: artist.name,
-        username: artist.username,
-        permalink_url: artist.permalink_url,
-        avatar_url: artist.avatar_url,
-      };
-      if (artist.id.startsWith("csv:")) {
-        resolvedArtist = await resolveArtist(artist.permalink_url, env, token);
+      const resolvedArtist = await resolveArtist(artist.permalink_url, env, token);
+
+      if (!hasMoreThanMinimumFollowers(resolvedArtist.followers_count)) {
+        await env.DB.prepare("DELETE FROM releases WHERE artist_id = ?").bind(artist.id).run();
+        console.log(
+          `Skipped ${resolvedArtist.username}: follower count is not above ${MINIMUM_FOLLOWERS}; stored releases removed`,
+        );
+        results.push({
+          artist_id: artist.id,
+          username: resolvedArtist.username,
+          success: true,
+          releases_found: 0,
+        });
+        nextCursor = artist.id;
+        continue;
       }
 
       const releases = (await fetchArtistReleases(resolvedArtist, env, undefined, token)).map(

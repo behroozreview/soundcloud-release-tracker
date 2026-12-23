@@ -41,7 +41,10 @@
           <p class="form-hint">Add up to 7 profiles at a time. IDs and profile URLs are supported. Only artists with more than 100 followers are accepted; eligible profiles are fetched immediately.</p>
           <p id="artist-message" class="message" role="status"></p>
           <ul id="artist-results" class="batch-results" aria-live="polite"></ul>
-          <ul id="artist-list" class="artist-list"></ul>
+          <details class="artist-list-disclosure">
+            <summary>Manage artists</summary>
+            <ul id="artist-list" class="artist-list"></ul>
+          </details>
         </section>
 
         <section class="releases-section">
