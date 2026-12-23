@@ -9,7 +9,6 @@ import {
 interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
-  APP_PASSWORD?: string;
   SOUNDCLOUD_CLIENT_ID: string;
   SOUNDCLOUD_CLIENT_SECRET: string;
 }
@@ -57,13 +56,6 @@ function getWeekStart(value: string | null): string {
 }
 
 async function api(request: Request, env: Env): Promise<Response> {
-  if (!env.APP_PASSWORD) {
-    throw new HttpError("The app password is not configured on this deployment.", 503);
-  }
-  if (request.headers.get("Authorization") !== `Bearer ${env.APP_PASSWORD}`) {
-    throw new HttpError("Enter the correct app password.", 401);
-  }
-
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/api/artists") {
     const result = await env.DB.prepare(

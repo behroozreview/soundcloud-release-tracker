@@ -1,11 +1,6 @@
-const loginPanel = document.querySelector("#login-panel");
-const dashboard = document.querySelector("#dashboard");
-const loginForm = document.querySelector("#login-form");
 const artistForm = document.querySelector("#artist-form");
 const artistList = document.querySelector("#artist-list");
 const releaseList = document.querySelector("#releases");
-const passwordKey = "release-tracker-password";
-let password = sessionStorage.getItem(passwordKey) || "";
 let sortOrder = "desc";
 
 function setMessage(element, text, isError = false) {
@@ -17,42 +12,13 @@ async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
     headers: {
-      Authorization: `Bearer ${password}`,
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...options.headers,
     },
   });
   const result = await response.json();
-  if (!response.ok) {
-    if (response.status === 401) {
-      password = "";
-      sessionStorage.removeItem(passwordKey);
-      showLogin();
-    }
-    throw new Error(result.error || "Request failed.");
-  }
+  if (!response.ok) throw new Error(result.error || "Request failed.");
   return result;
-}
-
-function showLogin() {
-  loginPanel.hidden = false;
-  dashboard.hidden = true;
-  document.querySelector("#password").focus();
-}
-
-async function unlock(candidate) {
-  const previous = password;
-  password = candidate;
-  try {
-    await api("/api/artists");
-    sessionStorage.setItem(passwordKey, password);
-    loginPanel.hidden = true;
-    dashboard.hidden = false;
-    await refreshDashboard();
-  } catch (error) {
-    password = previous;
-    throw error;
-  }
 }
 
 function mondayFor(date) {
@@ -177,17 +143,6 @@ async function refreshDashboard() {
   await Promise.all([loadArtists(), loadReleases()]);
 }
 
-loginForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const message = document.querySelector("#login-error");
-  setMessage(message, "");
-  try {
-    await unlock(new FormData(loginForm).get("password").toString());
-  } catch (error) {
-    setMessage(message, error.message, true);
-  }
-});
-
 artistForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = document.querySelector("#profile");
@@ -217,19 +172,8 @@ document.querySelector("#order").addEventListener("click", (event) => {
   event.currentTarget.setAttribute("aria-label", `Sort ${sortOrder === "desc" ? "descending" : "ascending"}`);
   loadReleases();
 });
-document.querySelector("#logout").addEventListener("click", () => {
-  password = "";
-  sessionStorage.removeItem(passwordKey);
-  showLogin();
-});
 
 setCurrentWeek();
-if (password) {
-  unlock(password).catch(() => {
-    password = "";
-    sessionStorage.removeItem(passwordKey);
-    showLogin();
-  });
-} else {
-  showLogin();
-}
+refreshDashboard().catch((error) => {
+  setMessage(document.querySelector("#release-message"), error.message, true);
+});

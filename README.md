@@ -1,6 +1,8 @@
 # SoundCloud Release Tracker
 
-A private dashboard that tracks SoundCloud artists' singles and albums from the last year. Releases are refreshed every six hours, with a weekly view sortable by date, artist, title, and plays.
+A public dashboard that tracks SoundCloud artists' singles and albums from the last year. Releases are refreshed every six hours, with a weekly view sortable by date, artist, title, and plays.
+
+The watchlist is manually curated through the public dashboard: anyone can add or remove artists. Adding an artist resolves the submitted SoundCloud ID or profile URL through the official API and saves the profile to D1. The scheduled Worker reads that saved list and refreshes each artist's releases.
 
 ## Why Cloudflare
 
@@ -28,7 +30,7 @@ Requirements: Node.js 20+ and npm.
    cp .dev.vars.example .dev.vars
    ```
 
-   Edit `.dev.vars` and set an app password plus SoundCloud client ID and secret.
+   Edit `.dev.vars` and set the SoundCloud client ID and secret.
 
 3. Apply the schema and run the app:
 
@@ -37,7 +39,7 @@ Requirements: Node.js 20+ and npm.
    npm run dev
    ```
 
-4. Open the local URL shown by Wrangler, then enter the app password.
+4. Open the local URL shown by Wrangler.
 
 Run `npm test` and `npm run typecheck` to verify changes.
 
@@ -60,7 +62,6 @@ Run `npm test` and `npm run typecheck` to verify changes.
 5. Set secrets (Wrangler prompts for each value):
 
    ```sh
-   npx wrangler secret put APP_PASSWORD
    npx wrangler secret put SOUNDCLOUD_CLIENT_ID
    npx wrangler secret put SOUNDCLOUD_CLIENT_SECRET
    ```
@@ -71,4 +72,4 @@ Run `npm test` and `npm run typecheck` to verify changes.
    npm run deploy
    ```
 
-The Worker cron is configured as `0 */6 * * *` (UTC). Cron changes may take several minutes to propagate. The app password protects all API operations; for extra protection, consider placing Cloudflare Access in front of the deployment as well.
+The Worker cron is configured as `0 */6 * * *` (UTC). Cron changes may take several minutes to propagate. The dashboard and its API are public; anyone can change the tracked artist list. To make viewing public while restricting edits, add an authenticated management route and protect it with Cloudflare Access before deployment.

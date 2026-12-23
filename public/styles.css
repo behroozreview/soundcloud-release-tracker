@@ -32,9 +32,8 @@ h1 { margin: 0; font-family: "Playfair Display", Georgia, serif; font-size: clam
 h1 em { color: var(--orange); font-weight: 600; }
 .lede { max-width: 430px; margin: 18px 0 0; color: var(--muted); font-size: 14px; line-height: 1.7; }
 .panel { padding: 26px; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); }
-.login-panel { max-width: 680px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-.section-heading h2, .login-panel h2, .release-heading h2 { margin: 0; font-family: "Playfair Display", Georgia, serif; font-size: 27px; letter-spacing: -.025em; }
+.section-heading h2, .release-heading h2 { margin: 0; font-family: "Playfair Display", Georgia, serif; font-size: 27px; letter-spacing: -.025em; }
 .muted { margin: 7px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .inline-form { display: flex; gap: 10px; margin-top: 21px; }
 .inline-form input { min-width: 0; flex: 1; height: 45px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; outline: none; background: #fff; font-size: 13px; }
@@ -49,6 +48,7 @@ h1 em { color: var(--orange); font-weight: 600; }
 .artists-panel { margin-top: 2px; }
 .count-badge { padding: 7px 10px; border-radius: 20px; background: #f4f0e8; color: var(--muted); font-size: 11px; }
 .artist-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; }
+.public-notice { margin: 14px 0 -7px; color: var(--muted); font-size: 11px; }
 .artist-chip { display: inline-flex; align-items: center; gap: 5px; padding: 7px 8px 7px 11px; border: 1px solid var(--line); border-radius: 7px; background: #fff; font-size: 12px; }
 .artist-chip a { text-decoration: none; }
 .artist-chip a:hover { color: var(--orange); }

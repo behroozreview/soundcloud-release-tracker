@@ -23,21 +23,7 @@
         <p class="lede">Follow artists and keep an eye on their singles and albums, week by week.</p>
       </section>
 
-      <section id="login-panel" class="panel login-panel">
-        <div>
-          <p class="eyebrow">PRIVATE DASHBOARD</p>
-          <h2>Unlock your tracker</h2>
-          <p class="muted">Enter the app password configured for your deployment.</p>
-        </div>
-        <form id="login-form" class="inline-form">
-          <label class="sr-only" for="password">App password</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="App password" required>
-          <button type="submit">Continue <span aria-hidden="true">→</span></button>
-        </form>
-        <p id="login-error" class="message" role="status"></p>
-      </section>
-
-      <div id="dashboard" hidden>
+      <div id="dashboard">
         <section class="panel artists-panel">
           <div class="section-heading">
             <div>
@@ -46,6 +32,7 @@
             </div>
             <span id="artist-count" class="count-badge">0 artists</span>
           </div>
+          <p class="public-notice">This watchlist is public. Anyone can add or remove artists.</p>
           <form id="artist-form" class="inline-form add-form">
             <label class="sr-only" for="profile">Artist ID or SoundCloud profile URL</label>
             <input id="profile" name="profile" type="text" placeholder="Paste a SoundCloud profile URL or artist ID" required>
@@ -84,7 +71,6 @@
         </section>
         <footer class="footer">
           <span>Play counts reflect the latest public SoundCloud totals.</span>
-          <button id="logout" class="text-button" type="button">Lock dashboard</button>
         </footer>
       </div>
     </main>
