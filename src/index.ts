@@ -41,7 +41,8 @@ const SORT_COLUMNS: Record<string, string> = {
   title: "r.title COLLATE NOCASE",
   playback_count: "r.playback_count",
 };
-const MAX_BATCH_PROFILES = 25;
+const MAX_BATCH_PROFILES = 7;
+const SYNC_BATCH_SIZE = 7;
 
 class HttpError extends Error {
   constructor(
@@ -128,7 +129,9 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
   if (request.method === "POST" && url.pathname === "/api/sync") {
-    return json(await syncArtists(env));
+    const after = url.searchParams.get("after") ?? "";
+    if (after.length > 256) throw new HttpError("Invalid sync cursor.", 400);
+    return json(await syncArtists(env, after));
   }
 
   const artistPath = url.pathname.match(/^\/api\/artists\/([^/]+)$/);
@@ -212,19 +215,44 @@ async function saveReleases(db: D1Database, releases: ReleaseRecord[]): Promise<
   }
 }
 
-async function syncArtists(env: Env): Promise<{
+async function syncArtists(env: Env, after: string): Promise<{
   total: number;
   synced: number;
   failed: number;
   releases_found: number;
   results: ArtistSyncResult[];
+  next_cursor: string;
+  has_more: boolean;
+  retry_after_seconds?: number;
 }> {
-  const artists = await env.DB.prepare(
-    "SELECT id, name, username, permalink_url, avatar_url FROM artists",
-  ).all<ArtistRow>();
+  const totalResult = await env.DB.prepare("SELECT COUNT(*) AS count FROM artists").first<{
+    count: number;
+  }>();
+  const query = after
+    ? env.DB.prepare(
+        `SELECT id, name, username, permalink_url, avatar_url FROM artists
+         WHERE id > ? ORDER BY id LIMIT ?`,
+      ).bind(after, SYNC_BATCH_SIZE + 1)
+    : env.DB.prepare(
+        `SELECT id, name, username, permalink_url, avatar_url FROM artists
+         ORDER BY id LIMIT ?`,
+      ).bind(SYNC_BATCH_SIZE + 1);
+  const page = await query.all<ArtistRow>();
+  const hasNextPage = page.results.length > SYNC_BATCH_SIZE;
+  const artists = page.results.slice(0, SYNC_BATCH_SIZE);
   const results: ArtistSyncResult[] = [];
-  if (artists.results.length === 0) {
-    return { total: 0, synced: 0, failed: 0, releases_found: 0, results };
+  let nextCursor = after;
+  let retryAfter: number | undefined;
+  if (artists.length === 0) {
+    return {
+      total: totalResult?.count ?? 0,
+      synced: 0,
+      failed: 0,
+      releases_found: 0,
+      results,
+      next_cursor: "",
+      has_more: false,
+    };
   }
 
   const cutoffDate = new Date();
@@ -232,20 +260,34 @@ async function syncArtists(env: Env): Promise<{
   const cutoff = cutoffDate.toISOString().slice(0, 10);
   const token = await getAccessToken(env);
 
-  for (const artist of artists.results) {
+  for (const artist of artists) {
     try {
-      const releases = await fetchArtistReleases(artist, env, undefined, token);
+      let resolvedArtist: Awaited<ReturnType<typeof resolveArtist>> = {
+        id: artist.id,
+        name: artist.name,
+        username: artist.username,
+        permalink_url: artist.permalink_url,
+        avatar_url: artist.avatar_url,
+      };
+      if (artist.id.startsWith("csv:")) {
+        resolvedArtist = await resolveArtist(artist.permalink_url, env, token);
+      }
+
+      const releases = (await fetchArtistReleases(resolvedArtist, env, undefined, token)).map(
+        (release) => ({ ...release, artist_id: artist.id }),
+      );
       await saveReleases(env.DB, releases);
       await env.DB.prepare("DELETE FROM releases WHERE artist_id = ? AND release_date < ?")
         .bind(artist.id, cutoff)
         .run();
-      console.log(`Synced ${artist.username}: ${releases.length} releases`);
+      console.log(`Synced ${resolvedArtist.username}: ${releases.length} releases`);
       results.push({
-        artist_id: artist.id,
-        username: artist.username,
+        artist_id: resolvedArtist.id,
+        username: resolvedArtist.username,
         success: true,
         releases_found: releases.length,
       });
+      nextCursor = artist.id;
     } catch (error) {
       console.error(`Failed to sync ${artist.username}:`, error);
       results.push({
@@ -257,22 +299,44 @@ async function syncArtists(env: Env): Promise<{
             ? error.message
             : "Sync failed. Check the Worker logs.",
       });
+      if (error instanceof SoundCloudError && error.status === 429) {
+        retryAfter = error.retryAfterSeconds ?? 60;
+        break;
+      }
+      nextCursor = artist.id;
     }
   }
   const synced = results.filter((result) => result.success).length;
+  const hasMore =
+    retryAfter !== undefined ||
+    hasNextPage ||
+    nextCursor !== (artists.at(-1)?.id ?? after);
   return {
-    total: artists.results.length,
+    total: totalResult?.count ?? 0,
     synced,
     failed: results.length - synced,
     releases_found: results.reduce((sum, result) => sum + (result.releases_found ?? 0), 0),
     results,
+    next_cursor: nextCursor,
+    has_more: hasMore,
+    ...(retryAfter === undefined ? {} : { retry_after_seconds: retryAfter }),
   };
 }
 
 async function scheduled(env: Env): Promise<void> {
-  const result = await syncArtists(env);
+  const state = await env.DB.prepare(
+    "SELECT value FROM sync_state WHERE key = 'artist_sync_cursor'",
+  ).first<{ value: string }>();
+  const result = await syncArtists(env, state?.value ?? "");
+  const nextCursor = result.has_more ? result.next_cursor : "";
+  await env.DB.prepare(
+    `INSERT INTO sync_state (key, value) VALUES ('artist_sync_cursor', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  )
+    .bind(nextCursor)
+    .run();
   console.log(
-    `Scheduled sync complete: ${result.synced}/${result.total} artists; ${result.releases_found} releases; ${result.failed} failed`,
+    `Scheduled sync batch complete: ${result.synced} synced; ${result.releases_found} releases; ${result.failed} failed; more=${result.has_more}`,
   );
 }
 
@@ -283,8 +347,19 @@ export default {
       try {
         return await api(request, env);
       } catch (error) {
-        if (error instanceof HttpError || error instanceof SoundCloudError) {
+        if (error instanceof HttpError) {
           return json({ error: error.message }, error.status);
+        }
+        if (error instanceof SoundCloudError) {
+          return json(
+            {
+              error: error.message,
+              ...(error.retryAfterSeconds === undefined
+                ? {}
+                : { retry_after_seconds: error.retryAfterSeconds }),
+            },
+            error.status,
+          );
         }
         console.error("Request failed:", error);
         return json({ error: "The request could not be completed. Check the Worker logs." }, 500);

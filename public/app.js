@@ -18,7 +18,12 @@ async function api(path, options = {}) {
     },
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Request failed.");
+  if (!response.ok) {
+    const error = new Error(result.error || "Request failed.");
+    error.retryAfterSeconds =
+      result.retry_after_seconds || (response.status === 429 ? 60 : undefined);
+    throw error;
+  }
   return result;
 }
 
@@ -189,21 +194,61 @@ syncButton.addEventListener("click", async () => {
   syncButton.disabled = true;
   resultsList.replaceChildren();
   setMessage(message, "Syncing all tracked artists…");
+  let cursor = "";
+  let retryCount = 0;
+  const outcomes = new Map();
   try {
-    const result = await api("/api/sync", { method: "POST" });
-    setMessage(
-      message,
-      result.total === 0
-        ? "There are no artists to sync yet."
-        : `Synced ${result.synced} of ${result.total} artists; found ${result.releases_found} recent releases. ${result.failed} failed.`,
-      result.failed > 0,
+    let hasMore = true;
+    while (hasMore) {
+      let result;
+      try {
+        result = await api(`/api/sync?after=${encodeURIComponent(cursor)}`, { method: "POST" });
+      } catch (error) {
+        if (!error.retryAfterSeconds || retryCount >= 5) throw error;
+        retryCount += 1;
+        setMessage(message, `SoundCloud rate limited the sync. Retrying in ${error.retryAfterSeconds} seconds…`);
+        await new Promise((resolve) => setTimeout(resolve, error.retryAfterSeconds * 1000));
+        continue;
+      }
+      for (const artist of result.results) {
+        outcomes.set(artist.artist_id, artist);
+      }
+      if (result.retry_after_seconds) {
+        if (retryCount >= 5) throw new Error("Sync paused after repeated SoundCloud rate limits. Try again later.");
+        retryCount += 1;
+        setMessage(message, `SoundCloud rate limited the sync. Retrying in ${result.retry_after_seconds} seconds…`);
+        await new Promise((resolve) => setTimeout(resolve, result.retry_after_seconds * 1000));
+      } else {
+        retryCount = 0;
+      }
+      cursor = result.next_cursor;
+      hasMore = result.has_more;
+      setMessage(
+        message,
+        `Synced ${[...outcomes.values()].filter((item) => item.success).length} of ${result.total} artists so far…`,
+      );
+    }
+
+    const synced = [...outcomes.values()].filter((item) => item.success).length;
+    const failed = outcomes.size - synced;
+    const releasesFound = [...outcomes.values()].reduce(
+      (total, item) => total + (item.success ? item.releases_found || 0 : 0),
+      0,
     );
-    for (const artist of result.results) {
+    for (const artist of outcomes.values()) {
       if (artist.success) continue;
       const failure = document.createElement("li");
       failure.textContent = `${artist.username}: ${artist.error}`;
       resultsList.append(failure);
     }
+    setMessage(
+      message,
+      synced + failed === 0
+        ? "There are no artists to sync yet."
+        : `Synced ${synced} artists; found ${releasesFound} recent releases. ${failed} failed.`,
+      failed > 0,
+    );
+    if (failed === 0) resultsList.replaceChildren();
     await refreshDashboard();
   } catch (error) {
     setMessage(message, error.message, true);

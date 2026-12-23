@@ -61,6 +61,7 @@ interface Collection<T> {
 interface Env {
   SOUNDCLOUD_CLIENT_ID: string;
   SOUNDCLOUD_CLIENT_SECRET: string;
+  DB?: D1Database;
 }
 
 const API_BASE = "https://api.soundcloud.com";
@@ -71,18 +72,60 @@ export class SoundCloudError extends Error {
   constructor(
     message: string,
     readonly status = 502,
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
   }
 }
 
+let cachedAccessToken: string | null = null;
+let cachedAccessTokenExpiresAt = 0;
+let nextSoundCloudRequestAt = 0;
+const REQUEST_INTERVAL_MS = 1500;
+
+function retryAfterSeconds(response: Response): number | undefined {
+  const header = response.headers.get("Retry-After");
+  if (!header) return undefined;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) return Math.max(1, Math.ceil(seconds));
+  const date = Date.parse(header);
+  return Number.isNaN(date) ? undefined : Math.max(1, Math.ceil((date - Date.now()) / 1000));
+}
+
+async function waitForSoundCloudRequest(): Promise<void> {
+  const now = Date.now();
+  const slot = Math.max(now, nextSoundCloudRequestAt);
+  nextSoundCloudRequestAt = slot + REQUEST_INTERVAL_MS;
+  const delay = slot - now;
+  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+}
+
+async function soundCloudFetch(input: string | URL, init?: RequestInit): Promise<Response> {
+  await waitForSoundCloudRequest();
+  return fetch(input, init);
+}
+
 export async function getAccessToken(env: Env): Promise<string> {
+  if (cachedAccessToken && cachedAccessTokenExpiresAt > Date.now() + 60_000) {
+    return cachedAccessToken;
+  }
+  if (env.DB) {
+    const stored = await env.DB.prepare(
+      "SELECT access_token, expires_at FROM soundcloud_token_cache WHERE id = 1",
+    ).first<{ access_token: string; expires_at: number }>();
+    if (stored && stored.expires_at > Date.now() + 60_000) {
+      cachedAccessToken = stored.access_token;
+      cachedAccessTokenExpiresAt = stored.expires_at;
+      return stored.access_token;
+    }
+  }
+
   if (!env.SOUNDCLOUD_CLIENT_ID || !env.SOUNDCLOUD_CLIENT_SECRET) {
     throw new SoundCloudError("SoundCloud API credentials are not configured.", 503);
   }
 
   const credentials = btoa(`${env.SOUNDCLOUD_CLIENT_ID}:${env.SOUNDCLOUD_CLIENT_SECRET}`);
-  const response = await fetch("https://secure.soundcloud.com/oauth/token", {
+  const response = await soundCloudFetch("https://secure.soundcloud.com/oauth/token", {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -93,22 +136,43 @@ export async function getAccessToken(env: Env): Promise<string> {
   });
 
   if (!response.ok) {
-    throw new SoundCloudError(`SoundCloud authentication failed (${response.status}).`);
+    const retry = retryAfterSeconds(response);
+    throw new SoundCloudError(
+      `SoundCloud authentication failed (${response.status}).`,
+      response.status,
+      retry,
+    );
   }
 
-  const result = (await response.json()) as { access_token?: string };
+  const result = (await response.json()) as { access_token?: string; expires_in?: number };
   if (!result.access_token) {
     throw new SoundCloudError("SoundCloud did not return an access token.");
+  }
+  cachedAccessToken = result.access_token;
+  cachedAccessTokenExpiresAt = Date.now() + Math.max(60, (result.expires_in ?? 3600) - 60) * 1000;
+  if (env.DB) {
+    await env.DB.prepare(
+      `INSERT INTO soundcloud_token_cache (id, access_token, expires_at) VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET access_token = excluded.access_token,
+         expires_at = excluded.expires_at`,
+    )
+      .bind(cachedAccessToken, cachedAccessTokenExpiresAt)
+      .run();
   }
   return result.access_token;
 }
 
 async function apiJson<T>(url: string, token: string): Promise<T> {
-  const response = await fetch(url, {
+  const response = await soundCloudFetch(url, {
     headers: { Accept: "application/json; charset=utf-8", Authorization: `OAuth ${token}` },
   });
   if (!response.ok) {
-    throw new SoundCloudError(`SoundCloud API request failed (${response.status}).`);
+    const retry = retryAfterSeconds(response);
+    throw new SoundCloudError(
+      `SoundCloud API request failed (${response.status}).`,
+      response.status,
+      retry,
+    );
   }
   return (await response.json()) as T;
 }
@@ -167,18 +231,22 @@ export async function resolveArtist(
   const profileUrl = validSoundCloudProfileUrl(value);
   const resolveUrl = new URL(`${API_BASE}/resolve`);
   resolveUrl.searchParams.set("url", profileUrl.href);
-  const response = await fetch(resolveUrl, {
+  const response = await soundCloudFetch(resolveUrl, {
     redirect: "manual",
     headers: { Accept: "application/json; charset=utf-8", Authorization: `OAuth ${accessToken}` },
   });
   const location = response.headers.get("Location");
 
   if (response.status < 300 || response.status > 399 || !location) {
+    const retry = retryAfterSeconds(response);
     throw new SoundCloudError(
       response.status === 404
         ? "That SoundCloud profile could not be found."
-        : `SoundCloud could not resolve this URL (${response.status}).`,
-      response.status === 404 ? 404 : 422,
+        : response.status === 429
+          ? "SoundCloud rate limited this request. Please retry after the indicated delay."
+          : `SoundCloud could not resolve this URL (${response.status}).`,
+      response.status === 404 ? 404 : response.status === 429 ? 429 : 422,
+      retry,
     );
   }
 

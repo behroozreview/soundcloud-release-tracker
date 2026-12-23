@@ -18,8 +18,8 @@ describe("getWeekStart", () => {
 
     it("rejects empty or oversized batches", () => {
       expect(() => parseProfileInputs(["", "  "])).toThrow("Enter at least one");
-      expect(() => parseProfileInputs(Array.from({ length: 26 }, (_, index) => String(index)))).toThrow(
-        "between 1 and 25",
+      expect(() => parseProfileInputs(Array.from({ length: 8 }, (_, index) => String(index)))).toThrow(
+        "between 1 and 7",
       );
     });
 
