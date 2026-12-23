@@ -11,6 +11,7 @@ interface Env {
   ASSETS: Fetcher;
   SOUNDCLOUD_CLIENT_ID: string;
   SOUNDCLOUD_CLIENT_SECRET: string;
+  ADMIN_PASSWORD?: string;
 }
 
 interface ArtistRow {
@@ -44,6 +45,8 @@ const SORT_COLUMNS: Record<string, string> = {
 const MAX_BATCH_PROFILES = 7;
 const SYNC_BATCH_SIZE = 7;
 const MINIMUM_FOLLOWERS = 100;
+const ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60;
+const ADMIN_SESSION_COOKIE = "release_tracker_admin";
 
 class HttpError extends Error {
   constructor(
@@ -56,6 +59,85 @@ class HttpError extends Error {
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status });
+}
+
+function constantTimeEquals(left: string, right: string): boolean {
+  const encoder = new TextEncoder();
+  const leftBytes = encoder.encode(left);
+  const rightBytes = encoder.encode(right);
+  let difference = leftBytes.length ^ rightBytes.length;
+  for (let index = 0; index < Math.max(leftBytes.length, rightBytes.length); index++) {
+    difference |= (leftBytes[index] ?? 0) ^ (rightBytes[index] ?? 0);
+  }
+  return difference === 0;
+}
+
+async function signAdminSession(issuedAt: string, password: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(issuedAt)),
+  );
+  return btoa(String.fromCharCode(...signature))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
+async function hasAdminSession(request: Request, env: Env): Promise<boolean> {
+  if (!env.ADMIN_PASSWORD) return false;
+  const cookie = request.headers
+    .get("Cookie")
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${ADMIN_SESSION_COOKIE}=`))
+    ?.slice(ADMIN_SESSION_COOKIE.length + 1);
+  const [issuedAt, signature, ...extra] = cookie?.split(".") ?? [];
+  if (!issuedAt || !signature || extra.length > 0 || !/^\d+$/.test(issuedAt)) return false;
+
+  const issuedAtSeconds = Number(issuedAt);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (
+    !Number.isSafeInteger(issuedAtSeconds) ||
+    issuedAtSeconds > nowSeconds + 60 ||
+    nowSeconds - issuedAtSeconds > ADMIN_SESSION_TTL_SECONDS
+  ) {
+    return false;
+  }
+
+  return constantTimeEquals(signature, await signAdminSession(issuedAt, env.ADMIN_PASSWORD));
+}
+
+function setAdminSessionCookie(response: Response, value: string): Response {
+  response.headers.set(
+    "Set-Cookie",
+    `${ADMIN_SESSION_COOKIE}=${value}; Path=/; Max-Age=${ADMIN_SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=Strict`,
+  );
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+async function fetchAdminAsset(path: string, request: Request, env: Env): Promise<Response> {
+  const asset = await env.ASSETS.fetch(new Request(new URL(path, request.url), request));
+  const headers = new Headers(asset.headers);
+  headers.set("Cache-Control", "no-store");
+  return new Response(asset.body, {
+    status: asset.status,
+    statusText: asset.statusText,
+    headers,
+  });
+}
+
+function isAdminPagePath(pathname: string): boolean {
+  return pathname === "/admin" ||
+    pathname === "/admin/" ||
+    pathname === "/admin.html" ||
+    pathname.startsWith("/admin/");
 }
 
 function getWeekStart(value: string | null): string {
@@ -87,6 +169,40 @@ export function hasMoreThanMinimumFollowers(followersCount: number | undefined):
 
 async function api(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
+  if (request.method === "POST" && url.pathname === "/api/admin/login") {
+    if (!env.ADMIN_PASSWORD) {
+      return json({ error: "Admin password is not configured." }, 503);
+    }
+
+    let input: { password?: unknown };
+    try {
+      input = (await request.json()) as { password?: unknown };
+    } catch {
+      throw new HttpError("Request body must be valid JSON.", 400);
+    }
+    if (
+      typeof input.password !== "string" ||
+      input.password.length > 1024 ||
+      !constantTimeEquals(input.password, env.ADMIN_PASSWORD)
+    ) {
+      return json({ error: "Invalid password." }, 401);
+    }
+
+    const issuedAt = String(Math.floor(Date.now() / 1000));
+    const signature = await signAdminSession(issuedAt, env.ADMIN_PASSWORD);
+    return setAdminSessionCookie(json({ ok: true }), `${issuedAt}.${signature}`);
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/admin/logout") {
+    const response = json({ ok: true });
+    response.headers.set(
+      "Set-Cookie",
+      `${ADMIN_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`,
+    );
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
+
   if (request.method === "GET" && url.pathname === "/api/artists") {
     const result = await env.DB.prepare(
       "SELECT id, name, username, permalink_url, avatar_url, added_at FROM artists ORDER BY name COLLATE NOCASE",
@@ -356,8 +472,31 @@ async function scheduled(env: Env): Promise<void> {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/admin/login") {
+      if (request.method !== "GET") return json({ error: "Page not found." }, 404);
+      if (await hasAdminSession(request, env)) {
+        return Response.redirect(new URL("/admin", request.url), 302);
+      }
+      return fetchAdminAsset("/login", request, env);
+    }
+    if (isAdminPagePath(url.pathname)) {
+      if (request.method !== "GET") return json({ error: "Page not found." }, 404);
+      if (!(await hasAdminSession(request, env))) {
+        return Response.redirect(new URL("/admin/login", request.url), 302);
+      }
+      return fetchAdminAsset("/admin", request, env);
+    }
     if (url.pathname.startsWith("/api/")) {
       try {
+        const isArtistMutation =
+          (request.method === "POST" && url.pathname === "/api/artists") ||
+          (request.method === "DELETE" && /^\/api\/artists\/[^/]+$/.test(url.pathname));
+        if (
+          isArtistMutation &&
+          !(await hasAdminSession(request, env))
+        ) {
+          return json({ error: "Admin login required." }, 401);
+        }
         return await api(request, env);
       } catch (error) {
         if (error instanceof HttpError) {

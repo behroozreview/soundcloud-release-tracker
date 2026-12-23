@@ -23,6 +23,10 @@ a { color: inherit; }
 .topbar { height: 80px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
 .brand { display: inline-flex; align-items: center; gap: 11px; font-size: 14px; font-weight: 700; letter-spacing: -.02em; text-decoration: none; }
 .brand-mark { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: #ff7445; color: white; font-size: 12px; font-weight: 700; }
+.topbar-actions { display: flex; align-items: center; gap: 18px; }
+.admin-link, .admin-badge { color: var(--muted); font-size: 11px; text-decoration: none; }
+.admin-link:hover { color: var(--orange); }
+.admin-badge { color: var(--orange); font-weight: 700; }
 .sync-note { color: var(--muted); font-size: 12px; }
 .status-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #78a56c; }
 .intro { padding: 58px 0 38px; }
@@ -90,6 +94,17 @@ h1 em { color: var(--orange); font-weight: 600; }
 .footer { display: flex; justify-content: space-between; padding: 16px 2px; color: var(--muted); font-size: 10px; }
 .text-button { padding: 0; border: 0; background: none; color: var(--muted); font-size: 10px; }
 .text-button:hover { color: var(--orange); }
+.login-shell { max-width: 600px; }
+.login-card { margin-top: 90px; }
+.login-card h1 { font-size: 38px; }
+.login-card .muted { margin-top: 10px; }
+.login-form { display: grid; gap: 9px; margin-top: 24px; }
+.login-form label { color: var(--muted); font-size: 11px; }
+.login-form input { height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; outline: none; background: white; font: inherit; }
+.login-form input:focus { border-color: var(--orange); box-shadow: 0 0 0 3px #f274451a; }
+.login-form button { min-height: 43px; margin-top: 4px; border: 0; border-radius: 8px; background: #26261f; color: white; font-size: 12px; font-weight: 600; }
+.login-form button:hover { background: var(--orange); }
+.login-form button:disabled { cursor: wait; opacity: .6; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); border: 0; }
 
 @media (max-width: 650px) {

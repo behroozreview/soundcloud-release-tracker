@@ -14,7 +14,10 @@
           <span class="brand-mark" aria-hidden="true">SC</span>
           <span>Release tracker</span>
         </a>
-        <span class="sync-note"><span class="status-dot"></span> Syncs every 12 hours</span>
+        <div class="topbar-actions">
+          <a class="admin-link" href="/admin">Admin</a>
+          <span class="sync-note"><span class="status-dot"></span> Syncs every 12 hours</span>
+        </div>
       </header>
 
       <section class="intro">
@@ -24,7 +27,7 @@
       </section>
 
       <div id="dashboard">
-        <section class="panel artists-panel">
+        <section class="panel artists-panel readonly-watchlist">
           <div class="section-heading">
             <div>
               <p class="eyebrow">WATCHLIST</p>
@@ -32,17 +35,8 @@
             </div>
             <span id="artist-count" class="count-badge">0 artists</span>
           </div>
-          <p class="public-notice">This watchlist is public. Anyone can add or remove artists.</p>
-          <form id="artist-form" class="inline-form add-form">
-            <label class="sr-only" for="profiles">SoundCloud artist profile URLs or IDs, one per line</label>
-            <textarea id="profiles" name="profiles" rows="3" placeholder="Paste profile URLs or artist IDs, one per line" required></textarea>
-            <button type="submit">Add artists <span aria-hidden="true">+</span></button>
-          </form>
-          <p class="form-hint">Add up to 7 profiles at a time. IDs and profile URLs are supported. Only artists with more than 100 followers are accepted; eligible profiles are fetched immediately.</p>
-          <p id="artist-message" class="message" role="status"></p>
-          <ul id="artist-results" class="batch-results" aria-live="polite"></ul>
           <details class="artist-list-disclosure">
-            <summary>Manage artists</summary>
+            <summary>Tracked artists</summary>
             <ul id="artist-list" class="artist-list"></ul>
           </details>
         </section>

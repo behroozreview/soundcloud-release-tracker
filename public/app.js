@@ -4,6 +4,7 @@ const releaseList = document.querySelector("#releases");
 let sortOrder = "desc";
 
 function setMessage(element, text, isError = false) {
+  if (!element) return;
   element.textContent = text;
   element.classList.toggle("error", isError);
 }
@@ -51,21 +52,24 @@ async function loadArtists() {
     name.target = "_blank";
     name.rel = "noreferrer";
     name.textContent = artist.username;
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "remove-artist";
-    remove.setAttribute("aria-label", `Remove ${artist.username}`);
-    remove.textContent = "×";
-    remove.addEventListener("click", async () => {
-      if (!window.confirm(`Remove ${artist.username} and their stored releases?`)) return;
-      try {
-        await api(`/api/artists/${encodeURIComponent(artist.id)}`, { method: "DELETE" });
-        await refreshDashboard();
-      } catch (error) {
-        setMessage(document.querySelector("#artist-message"), error.message, true);
-      }
-    });
-    item.append(name, remove);
+    item.append(name);
+    if (artistForm) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "remove-artist";
+      remove.setAttribute("aria-label", `Remove ${artist.username}`);
+      remove.textContent = "×";
+      remove.addEventListener("click", async () => {
+        if (!window.confirm(`Remove ${artist.username} and their stored releases?`)) return;
+        try {
+          await api(`/api/artists/${encodeURIComponent(artist.id)}`, { method: "DELETE" });
+          await refreshDashboard();
+        } catch (error) {
+          setMessage(document.querySelector("#artist-message"), error.message, true);
+        }
+      });
+      item.append(remove);
+    }
     artistList.append(item);
   }
 }
@@ -134,45 +138,56 @@ async function loadReleases() {
 async function refreshDashboard() {
   setMessage(document.querySelector("#artist-message"), "");
   setMessage(document.querySelector("#release-message"), "");
-  await Promise.all([loadArtists(), loadReleases()]);
+  await Promise.all([artistList ? loadArtists() : Promise.resolve(), loadReleases()]);
 }
 
-artistForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const input = document.querySelector("#profiles");
-  const profiles = input.value.split(/\r?\n/).map((profile) => profile.trim()).filter(Boolean);
-  const button = artistForm.querySelector("button");
-  button.disabled = true;
-  const message = document.querySelector("#artist-message");
-  const resultsList = document.querySelector("#artist-results");
-  setMessage(message, `Processing ${profiles.length} profile${profiles.length === 1 ? "" : "s"} one at a time…`);
-  resultsList.replaceChildren();
-  try {
-    const result = await api("/api/artists", {
-      method: "POST",
-      body: JSON.stringify({ profiles }),
-    });
-    const releasesFound = result.results.reduce(
-      (total, item) => total + (item.success ? item.releases_found : 0),
-      0,
-    );
-    setMessage(
-      message,
-      `Processed ${result.processed} artist${result.processed === 1 ? "" : "s"}; found ${releasesFound} recent releases. ${result.failed} failed.`,
-      result.failed > 0,
-    );
-    for (const item of result.results) {
-      if (item.success) continue;
-      const failure = document.createElement("li");
-      failure.textContent = `${item.profile}: ${item.error}`;
-      resultsList.append(failure);
+if (artistForm) {
+  artistForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = document.querySelector("#profiles");
+    const profiles = input.value.split(/\r?\n/).map((profile) => profile.trim()).filter(Boolean);
+    const button = artistForm.querySelector("button");
+    button.disabled = true;
+    const message = document.querySelector("#artist-message");
+    const resultsList = document.querySelector("#artist-results");
+    setMessage(message, `Processing ${profiles.length} profile${profiles.length === 1 ? "" : "s"} one at a time…`);
+    resultsList.replaceChildren();
+    try {
+      const result = await api("/api/artists", {
+        method: "POST",
+        body: JSON.stringify({ profiles }),
+      });
+      const releasesFound = result.results.reduce(
+        (total, item) => total + (item.success ? item.releases_found : 0),
+        0,
+      );
+      setMessage(
+        message,
+        `Processed ${result.processed} artist${result.processed === 1 ? "" : "s"}; found ${releasesFound} recent releases. ${result.failed} failed.`,
+        result.failed > 0,
+      );
+      for (const item of result.results) {
+        if (item.success) continue;
+        const failure = document.createElement("li");
+        failure.textContent = `${item.profile}: ${item.error}`;
+        resultsList.append(failure);
+      }
+      if (result.failed === 0) input.value = "";
+      await refreshDashboard();
+    } catch (error) {
+      setMessage(message, error.message, true);
+    } finally {
+      button.disabled = false;
     }
-    if (result.failed === 0) input.value = "";
-    await refreshDashboard();
+  });
+}
+
+document.querySelector("#admin-logout")?.addEventListener("click", async () => {
+  try {
+    await api("/api/admin/logout", { method: "POST" });
+    window.location.assign("/admin/login");
   } catch (error) {
-    setMessage(message, error.message, true);
-  } finally {
-    button.disabled = false;
+    setMessage(document.querySelector("#admin-message"), error.message, true);
   }
 });
 

@@ -17,6 +17,121 @@ describe("hasMoreThanMinimumFollowers", () => {
   });
 });
 
+describe("admin authentication", () => {
+  it("fails closed when the admin password is not configured", async () => {
+    const response = await worker.fetch(
+      new Request("https://tracker.test/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: "anything" }),
+      }),
+      {} as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "Admin password is not configured." });
+  });
+
+  it("redirects unauthenticated requests away from admin pages", async () => {
+    const response = await worker.fetch(
+      new Request("https://tracker.test/admin"),
+      {} as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("https://tracker.test/admin/login");
+  });
+
+  it("issues a secure session cookie and serves the admin page", async () => {
+    const password = "a-long-test-admin-password";
+    const requestedAssets: string[] = [];
+    const env = {
+      ADMIN_PASSWORD: password,
+      ASSETS: {
+        fetch: async (request: Request) => {
+          requestedAssets.push(new URL(request.url).pathname);
+          return new Response("admin asset");
+        },
+      },
+    } as Parameters<typeof worker.fetch>[1];
+    const context = {} as Parameters<typeof worker.fetch>[2];
+    const login = await worker.fetch(
+      new Request("https://tracker.test/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      }),
+      env,
+      context,
+    );
+    const setCookie = login.headers.get("Set-Cookie");
+
+    expect(login.status).toBe(200);
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("Secure");
+    expect(setCookie).toContain("SameSite=Strict");
+    if (!setCookie) throw new Error("Admin login did not set a session cookie.");
+
+    const adminPage = await worker.fetch(
+      new Request("https://tracker.test/admin", {
+        headers: { Cookie: setCookie.split(";", 1)[0] },
+      }),
+      env,
+      context,
+    );
+
+    expect(adminPage.status).toBe(200);
+    expect(adminPage.headers.get("Cache-Control")).toBe("no-store");
+    expect(await adminPage.text()).toBe("admin asset");
+    expect(requestedAssets).toEqual(["/admin"]);
+  });
+
+  it("rejects an incorrect admin password", async () => {
+    const response = await worker.fetch(
+      new Request("https://tracker.test/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: "wrong-password" }),
+      }),
+      { ADMIN_PASSWORD: "a-long-test-admin-password" } as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+
+    expect(response.status).toBe(401);
+    expect(response.headers.has("Set-Cookie")).toBe(false);
+  });
+
+  it("rejects artist mutations without a valid admin session", async () => {
+    const response = await worker.fetch(
+      new Request("https://tracker.test/api/artists", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profiles: ["123"] }),
+      }),
+      { ADMIN_PASSWORD: "a-long-test-admin-password" } as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "Admin login required." });
+  });
+
+  it("rejects artist deletion without a valid admin session", async () => {
+    const response = await worker.fetch(
+      new Request("https://tracker.test/api/artists/soundcloud%3Ausers%3A123", {
+        method: "DELETE",
+      }),
+      { ADMIN_PASSWORD: "a-long-test-admin-password" } as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "Admin login required." });
+  });
+});
+
 describe("POST /api/artists", () => {
   it("does not fetch releases for a profile with 100 followers", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -35,18 +150,36 @@ describe("POST /api/artists", () => {
       throw new Error(`Unexpected SoundCloud request: ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
+    const password = "a-long-test-admin-password";
+    const env = {
+      ADMIN_PASSWORD: password,
+      SOUNDCLOUD_CLIENT_ID: "client-id",
+      SOUNDCLOUD_CLIENT_SECRET: "client-secret",
+    } as Parameters<typeof worker.fetch>[1];
+    const context = {} as Parameters<typeof worker.fetch>[2];
+    const login = await worker.fetch(
+      new Request("https://tracker.test/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      }),
+      env,
+      context,
+    );
+    const setCookie = login.headers.get("Set-Cookie");
+    if (!setCookie) throw new Error("Admin login did not set a session cookie.");
 
     const response = await worker.fetch(
       new Request("https://tracker.test/api/artists", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: setCookie.split(";", 1)[0],
+        },
         body: JSON.stringify({ profiles: ["123"] }),
       }),
-      {
-        SOUNDCLOUD_CLIENT_ID: "client-id",
-        SOUNDCLOUD_CLIENT_SECRET: "client-secret",
-      } as Parameters<typeof worker.fetch>[1],
-      {} as Parameters<typeof worker.fetch>[2],
+      env,
+      context,
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({

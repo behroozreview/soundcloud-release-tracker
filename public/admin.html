@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f3ee">
+    <title>SoundCloud Release Tracker — Admin</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="SoundCloud Release Tracker home">
+          <span class="brand-mark" aria-hidden="true">SC</span>
+          <span>Release tracker</span>
+        </a>
+        <div class="topbar-actions">
+          <span class="admin-badge">Admin</span>
+          <button id="admin-logout" class="text-button" type="button">Log out</button>
+        </div>
+      </header>
+
+      <section class="intro">
+        <p class="eyebrow">ADMINISTRATION</p>
+        <h1>Manage the<br><em>watchlist.</em></h1>
+        <p class="lede">Add SoundCloud artists and review the same weekly release chart shown on the public page.</p>
+      </section>
+
+      <div id="dashboard">
+        <section class="panel artists-panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">WATCHLIST</p>
+              <h2>Your artists</h2>
+            </div>
+            <span id="artist-count" class="count-badge">0 artists</span>
+          </div>
+          <p class="public-notice">Only artists with more than 100 followers are eligible.</p>
+          <form id="artist-form" class="inline-form add-form">
+            <label class="sr-only" for="profiles">SoundCloud artist profile URLs or IDs, one per line</label>
+            <textarea id="profiles" name="profiles" rows="3" placeholder="Paste profile URLs or artist IDs, one per line" required></textarea>
+            <button type="submit">Add artists <span aria-hidden="true">+</span></button>
+          </form>
+          <p class="form-hint">Add up to 7 profiles at a time. New eligible artists are fetched immediately.</p>
+          <p id="artist-message" class="message" role="status"></p>
+          <p id="admin-message" class="message error" role="status"></p>
+          <ul id="artist-results" class="batch-results" aria-live="polite"></ul>
+          <details class="artist-list-disclosure">
+            <summary>Manage artists</summary>
+            <ul id="artist-list" class="artist-list"></ul>
+          </details>
+        </section>
+
+        <section class="releases-section">
+          <div class="section-heading release-heading">
+            <div>
+              <p class="eyebrow">WEEKLY RELEASES</p>
+              <h2>What’s new</h2>
+              <p id="week-caption" class="muted"></p>
+            </div>
+            <div class="filters">
+              <label>
+                <span>Week of</span>
+                <input id="week" type="date">
+              </label>
+              <label>
+                <span>Sort by</span>
+                <select id="sort">
+                  <option value="release_date">Release date</option>
+                  <option value="artist">Artist</option>
+                  <option value="title">Song / release</option>
+                  <option value="playback_count">Plays</option>
+                </select>
+              </label>
+              <button id="order" class="icon-button" type="button" aria-label="Sort descending">↓</button>
+            </div>
+          </div>
+          <div id="releases" class="release-list"></div>
+          <p id="release-message" class="message" role="status"></p>
+        </section>
+        <footer class="footer">
+          <span>Play counts reflect the latest public SoundCloud totals.</span>
+          <a class="text-button" href="/">Public view</a>
+        </footer>
+      </div>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

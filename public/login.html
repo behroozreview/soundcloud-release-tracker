@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f3ee">
+    <title>Admin Login — SoundCloud Release Tracker</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="shell login-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="SoundCloud Release Tracker home">
+          <span class="brand-mark" aria-hidden="true">SC</span>
+          <span>Release tracker</span>
+        </a>
+        <a class="admin-link" href="/">Public view</a>
+      </header>
+      <section class="login-card panel">
+        <p class="eyebrow">ADMINISTRATION</p>
+        <h1>Sign in</h1>
+        <p class="muted">Enter the admin password to manage the artist watchlist.</p>
+        <form id="login-form" class="login-form">
+          <label for="admin-password">Password</label>
+          <input id="admin-password" name="password" type="password" autocomplete="current-password" required>
+          <button type="submit">Continue</button>
+        </form>
+        <p id="login-message" class="message error" role="status"></p>
+      </section>
+    </main>
+    <script type="module" src="/login.js"></script>
+  </body>
+</html>
