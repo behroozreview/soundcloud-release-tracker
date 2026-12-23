@@ -1,5 +1,6 @@
 const artistForm = document.querySelector("#artist-form");
 const artistList = document.querySelector("#artist-list");
+const artistCount = document.querySelector("#artist-count");
 const releaseList = document.querySelector("#releases");
 let sortOrder = "desc";
 
@@ -34,8 +35,11 @@ function setCurrentWeek() {
 
 async function loadArtists() {
   const artists = await api("/api/artists");
-  document.querySelector("#artist-count").textContent =
-    `${artists.length} ${artists.length === 1 ? "artist" : "artists"}`;
+  if (artistCount) {
+    const label = artistCount.dataset.label || "artist";
+    artistCount.textContent = `${artists.length} ${label}${artists.length === 1 ? "" : "s"}`;
+  }
+  if (!artistList) return;
   artistList.replaceChildren();
   if (artists.length === 0) {
     const empty = document.createElement("li");
@@ -196,7 +200,7 @@ async function loadReleases() {
 async function refreshDashboard() {
   setMessage(document.querySelector("#artist-message"), "");
   setMessage(document.querySelector("#release-message"), "");
-  await Promise.all([artistList ? loadArtists() : Promise.resolve(), loadReleases()]);
+  await Promise.all([loadArtists(), loadReleases()]);
 }
 
 if (artistForm) {
