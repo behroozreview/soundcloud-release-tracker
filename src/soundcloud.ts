@@ -7,7 +7,7 @@ export interface SoundCloudUser {
   followers_count?: number;
 }
 
-export type ReleaseCollectionType = "album" | "compilation" | "ep";
+export type ReleaseCollectionType = "album" | "compilation" | "ep" | "mixtape";
 
 export interface AlbumTrackRecord {
   track_id: string;
@@ -63,6 +63,8 @@ interface ApiPlaylist extends ReleaseDateFields {
   permalink_url?: string;
   artwork_url?: string | null;
   playlist_type?: string | null;
+  set_type?: string | null;
+  is_album?: boolean;
   tracks?: ApiTrack[];
   track_count?: number;
 }
@@ -73,7 +75,20 @@ interface Collection<T> {
 }
 
 function isReleaseCollectionType(value: string): value is ReleaseCollectionType {
-  return value === "album" || value === "compilation" || value === "ep";
+  return value === "album" || value === "compilation" || value === "ep" || value === "mixtape";
+}
+
+function releaseCollectionType(playlist: ApiPlaylist): ReleaseCollectionType | null {
+  const type = (playlist.playlist_type ?? playlist.set_type ?? "").toLowerCase();
+  if (isReleaseCollectionType(type)) return type;
+  if (playlist.is_album) return "album";
+  if (
+    /\bmixtape\b/i.test(playlist.title ?? "") &&
+    (playlist.track_count ?? playlist.tracks?.length ?? 0) > 1
+  ) {
+    return "mixtape";
+  }
+  return null;
 }
 
 interface Env {
@@ -350,8 +365,8 @@ export async function fetchArtistReleases(
   ]);
 
   const collections = playlists.flatMap((playlist) => {
-    const collectionType = (playlist.playlist_type ?? "").toLowerCase();
-    return isReleaseCollectionType(collectionType) ? [{ playlist, collectionType }] : [];
+    const collectionType = releaseCollectionType(playlist);
+    return collectionType ? [{ playlist, collectionType }] : [];
   });
   const albumTrackIds = new Set(
     collections.flatMap(({ playlist }) =>

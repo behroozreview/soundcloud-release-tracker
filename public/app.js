@@ -139,7 +139,9 @@ async function loadReleases() {
       ? "EP"
       : release.collection_type === "compilation"
         ? "Compilation"
-        : "Album";
+        : release.collection_type === "mixtape"
+          ? "Mixtape"
+          : "Album";
     meta.textContent = `${release.release_type === "album" ? collectionLabel : "Single"} · ${dateFormat.format(new Date(`${release.release_date}T00:00:00.000Z`))}${release.release_type === "album" ? ` · ${release.track_count} tracks` : ""}`;
     detail.append(titleRow, meta);
     const plays = document.createElement("div");

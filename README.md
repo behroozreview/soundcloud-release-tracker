@@ -12,7 +12,7 @@ Cloudflare Workers, D1, and Cron Triggers are a good fit for this small, mostly 
 
 The app uses SoundCloud's official API and its OAuth 2.1 client-credentials flow for public resources. Register an application in [SoundCloud Your Apps](https://soundcloud.com/you/apps) and provide its client ID and secret as Worker secrets. Do not put these credentials in browser code or commit them to GitHub.
 
-Play counts are the current public totals returned by SoundCloud, not a measurement of plays gained during the week. An album or EP's displayed play count is the sum of the public counts for its tracks, and its expandable card lists each track with its current count. Releases with no explicit release date use the upload/creation date. Collection detection uses SoundCloud playlist types `album`, `compilation`, and `ep`; standalone tracks that are included in a collection are excluded when its track list is available. The API returns paginated public collections; each artist sync checks up to 20 pages of tracks and playlists.
+Play counts are the current public totals returned by SoundCloud, not a measurement of plays gained during the week. An album, EP, or mixtape's displayed play count is the sum of the public counts for its tracks, and its expandable card lists each track with its current count. Releases with no explicit release date use the upload/creation date. Collection detection uses SoundCloud playlist types `album`, `compilation`, and `ep`, plus multi-track playlists explicitly titled as mixtapes; standalone tracks included in a collection are excluded when its track list is available. The API returns paginated public collections; each artist sync checks up to 20 pages of tracks and playlists.
 
 ## Local development
 

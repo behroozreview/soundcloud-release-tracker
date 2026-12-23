@@ -67,6 +67,7 @@ describe("fetchArtistReleases", () => {
           },
         ],
       });
+
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -119,5 +120,76 @@ describe("fetchArtistReleases", () => {
         }),
       ]),
     );
+  });
+
+  it("recognizes a seven-track mixtape titled playlist as a collection", async () => {
+    const tracks = [
+      { id: 101, title: "ZEYDAN", playback_count: 12 },
+      { id: 102, title: "Tiger Tiger", playback_count: 8 },
+      { id: 103, title: "High Heel", playback_count: 10 },
+      { id: 104, title: "X Mas Day", playback_count: 5 },
+      { id: 105, title: "Charge", playback_count: 7 },
+      { id: 106, title: "Lonely Streets", playback_count: 9 },
+      { id: 107, title: "Departure", playback_count: 11 },
+    ].map((track) => ({
+      ...track,
+      urn: `soundcloud:tracks:${track.id}`,
+      permalink_url: `https://soundcloud.com/artist/track-${track.id}`,
+      created_at: "2026-12-23T00:00:00Z",
+    }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.hostname === "secure.soundcloud.com") {
+        return Response.json({ access_token: "test-token" });
+      }
+      if (url.pathname.endsWith("/tracks")) {
+        return Response.json({ collection: tracks });
+      }
+      return Response.json({
+        collection: [
+          {
+            id: 2350035618,
+            title: "CLOSING CHAPTER [MIXTAPE]",
+            permalink_url: "https://soundcloud.com/021kid/sets/closing-chapter-mixtape",
+            playlist_type: null,
+            set_type: "",
+            is_album: false,
+            created_at: "2026-12-23T08:27:00Z",
+            track_count: 7,
+            tracks,
+          },
+        ],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const releases = await fetchArtistReleases(
+      {
+        id: "soundcloud:users:39416644",
+        name: "021kid",
+        username: "021kid",
+        permalink_url: "https://soundcloud.com/021kid",
+        avatar_url: null,
+      },
+      {
+        SOUNDCLOUD_CLIENT_ID: "client-id",
+        SOUNDCLOUD_CLIENT_SECRET: "client-secret",
+      },
+      new Date("2026-12-23T00:00:00Z"),
+    );
+
+    expect(releases).toHaveLength(1);
+    expect(releases[0]).toMatchObject({
+      id: "playlist:2350035618",
+      release_type: "album",
+      collection_type: "mixtape",
+      title: "CLOSING CHAPTER [MIXTAPE]",
+      track_count: 7,
+      playback_count: 62,
+      tracks: expect.arrayContaining([
+        expect.objectContaining({ title: "ZEYDAN", playback_count: 12 }),
+        expect.objectContaining({ title: "Departure", playback_count: 11 }),
+      ]),
+    });
   });
 });
