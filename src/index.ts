@@ -33,6 +33,7 @@ const SORT_COLUMNS: Record<string, string> = {
   title: "r.title COLLATE NOCASE",
   playback_count: "r.playback_count",
 };
+const MAX_BATCH_PROFILES = 25;
 
 class HttpError extends Error {
   constructor(
@@ -55,6 +56,21 @@ function getWeekStart(value: string | null): string {
   return date.toISOString().slice(0, 10);
 }
 
+export function parseProfileInputs(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_BATCH_PROFILES) {
+    throw new HttpError(`Enter between 1 and ${MAX_BATCH_PROFILES} artist profiles per batch.`, 400);
+  }
+  if (value.some((profile) => typeof profile !== "string" || profile.length > 2048)) {
+    throw new HttpError("Each artist entry must be a profile URL or ID under 2048 characters.", 400);
+  }
+
+  const profiles = [...new Set(value.map((profile: string) => profile.trim()).filter(Boolean))];
+  if (profiles.length === 0) {
+    throw new HttpError("Enter at least one SoundCloud artist profile URL or ID.", 400);
+  }
+  return profiles;
+}
+
 async function api(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/api/artists") {
@@ -65,20 +81,42 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
   if (request.method === "POST" && url.pathname === "/api/artists") {
-    let input: { profile?: unknown };
+    let input: { profile?: unknown; profiles?: unknown };
     try {
-      input = (await request.json()) as { profile?: unknown };
+      input = (await request.json()) as { profile?: unknown; profiles?: unknown };
     } catch {
       throw new HttpError("Request body must be valid JSON.", 400);
     }
-    if (typeof input.profile !== "string" || input.profile.length > 2048) {
-      throw new HttpError("Enter an artist ID or SoundCloud profile URL.", 400);
-    }
+    const profiles = parseProfileInputs(input.profiles ?? [input.profile]);
     const token = await getAccessToken(env);
-    const artist = await resolveArtist(input.profile, env, token);
-    const releases = await fetchArtistReleases(artist, env, undefined, token);
-    await saveArtistAndReleases(env.DB, artist, releases);
-    return json({ artist, releases_added: releases.length }, 201);
+    const results = [];
+
+    for (const profile of profiles) {
+      try {
+        const artist = await resolveArtist(profile, env, token);
+        const releases = await fetchArtistReleases(artist, env, undefined, token);
+        await saveArtistAndReleases(env.DB, artist, releases);
+        results.push({ profile, success: true, artist, releases_found: releases.length });
+      } catch (error) {
+        if (!(error instanceof SoundCloudError)) {
+          console.error(`Failed to add SoundCloud profile ${profile}:`, error);
+        }
+        results.push({
+          profile,
+          success: false,
+          error:
+            error instanceof SoundCloudError
+              ? error.message
+              : "Could not process this profile. Check the Worker logs.",
+        });
+      }
+    }
+
+    return json({
+      results,
+      processed: results.filter((result) => result.success).length,
+      failed: results.filter((result) => !result.success).length,
+    });
   }
 
   const artistPath = url.pathname.match(/^\/api\/artists\/([^/]+)$/);

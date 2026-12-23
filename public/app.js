@@ -145,20 +145,38 @@ async function refreshDashboard() {
 
 artistForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const input = document.querySelector("#profile");
+  const input = document.querySelector("#profiles");
+  const profiles = input.value.split(/\r?\n/).map((profile) => profile.trim()).filter(Boolean);
   const button = artistForm.querySelector("button");
   button.disabled = true;
-  setMessage(document.querySelector("#artist-message"), "Resolving artist and checking recent releases…");
+  const message = document.querySelector("#artist-message");
+  const resultsList = document.querySelector("#artist-results");
+  setMessage(message, `Processing ${profiles.length} profile${profiles.length === 1 ? "" : "s"} one at a time…`);
+  resultsList.replaceChildren();
   try {
     const result = await api("/api/artists", {
       method: "POST",
-      body: JSON.stringify({ profile: input.value }),
+      body: JSON.stringify({ profiles }),
     });
-    input.value = "";
-    setMessage(document.querySelector("#artist-message"), `Added ${result.artist.username}; found ${result.releases_added} recent releases.`);
+    const releasesFound = result.results.reduce(
+      (total, item) => total + (item.success ? item.releases_found : 0),
+      0,
+    );
+    setMessage(
+      message,
+      `Processed ${result.processed} artist${result.processed === 1 ? "" : "s"}; found ${releasesFound} recent releases. ${result.failed} failed.`,
+      result.failed > 0,
+    );
+    for (const item of result.results) {
+      if (item.success) continue;
+      const failure = document.createElement("li");
+      failure.textContent = `${item.profile}: ${item.error}`;
+      resultsList.append(failure);
+    }
+    if (result.failed === 0) input.value = "";
     await refreshDashboard();
   } catch (error) {
-    setMessage(document.querySelector("#artist-message"), error.message, true);
+    setMessage(message, error.message, true);
   } finally {
     button.disabled = false;
   }
