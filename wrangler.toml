@@ -10,8 +10,12 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "soundcloud-release-tracker"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "3792d574-ae26-4a0b-a162-7f458ef64512"
 migrations_dir = "migrations"
 
 [triggers]
 crons = ["0 */6 * * *"]
+
+[[routes]]
+pattern = "releases.behrooz.review"
+custom_domain = true
