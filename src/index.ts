@@ -128,12 +128,6 @@ async function api(request: Request, env: Env): Promise<Response> {
     });
   }
 
-  if (request.method === "POST" && url.pathname === "/api/sync") {
-    const after = url.searchParams.get("after") ?? "";
-    if (after.length > 256) throw new HttpError("Invalid sync cursor.", 400);
-    return json(await syncArtists(env, after));
-  }
-
   const artistPath = url.pathname.match(/^\/api\/artists\/([^/]+)$/);
   if (request.method === "DELETE" && artistPath) {
     const result = await env.DB.prepare("DELETE FROM artists WHERE id = ?")

@@ -1,7 +1,6 @@
 const artistForm = document.querySelector("#artist-form");
 const artistList = document.querySelector("#artist-list");
 const releaseList = document.querySelector("#releases");
-const syncButton = document.querySelector("#sync-now");
 let sortOrder = "desc";
 
 function setMessage(element, text, isError = false) {
@@ -18,12 +17,7 @@ async function api(path, options = {}) {
     },
   });
   const result = await response.json();
-  if (!response.ok) {
-    const error = new Error(result.error || "Request failed.");
-    error.retryAfterSeconds =
-      result.retry_after_seconds || (response.status === 429 ? 60 : undefined);
-    throw error;
-  }
+  if (!response.ok) throw new Error(result.error || "Request failed.");
   return result;
 }
 
@@ -121,16 +115,10 @@ async function loadReleases() {
     title.target = "_blank";
     title.rel = "noreferrer";
     title.textContent = release.title;
-    const artist = document.createElement("a");
-    artist.className = "release-artist";
-    artist.href = release.artist_url;
-    artist.target = "_blank";
-    artist.rel = "noreferrer";
-    artist.textContent = release.artist_name;
     const meta = document.createElement("div");
     meta.className = "release-meta";
     meta.textContent = `${release.release_type === "album" ? "Album" : "Single"} · ${dateFormat.format(new Date(`${release.release_date}T00:00:00.000Z`))}${release.release_type === "album" ? ` · ${release.track_count} tracks` : ""}`;
-    detail.append(title, artist, meta);
+    detail.append(title, meta);
     const plays = document.createElement("div");
     plays.className = "plays";
     const count = document.createElement("strong");
@@ -185,75 +173,6 @@ artistForm.addEventListener("submit", async (event) => {
     setMessage(message, error.message, true);
   } finally {
     button.disabled = false;
-  }
-});
-
-syncButton.addEventListener("click", async () => {
-  const message = document.querySelector("#sync-message");
-  const resultsList = document.querySelector("#sync-results");
-  syncButton.disabled = true;
-  resultsList.replaceChildren();
-  setMessage(message, "Syncing all tracked artists…");
-  let cursor = "";
-  let retryCount = 0;
-  const outcomes = new Map();
-  try {
-    let hasMore = true;
-    while (hasMore) {
-      let result;
-      try {
-        result = await api(`/api/sync?after=${encodeURIComponent(cursor)}`, { method: "POST" });
-      } catch (error) {
-        if (!error.retryAfterSeconds || retryCount >= 5) throw error;
-        retryCount += 1;
-        setMessage(message, `SoundCloud rate limited the sync. Retrying in ${error.retryAfterSeconds} seconds…`);
-        await new Promise((resolve) => setTimeout(resolve, error.retryAfterSeconds * 1000));
-        continue;
-      }
-      for (const artist of result.results) {
-        outcomes.set(artist.artist_id, artist);
-      }
-      if (result.retry_after_seconds) {
-        if (retryCount >= 5) throw new Error("Sync paused after repeated SoundCloud rate limits. Try again later.");
-        retryCount += 1;
-        setMessage(message, `SoundCloud rate limited the sync. Retrying in ${result.retry_after_seconds} seconds…`);
-        await new Promise((resolve) => setTimeout(resolve, result.retry_after_seconds * 1000));
-      } else {
-        retryCount = 0;
-      }
-      cursor = result.next_cursor;
-      hasMore = result.has_more;
-      setMessage(
-        message,
-        `Synced ${[...outcomes.values()].filter((item) => item.success).length} of ${result.total} artists so far…`,
-      );
-    }
-
-    const synced = [...outcomes.values()].filter((item) => item.success).length;
-    const failed = outcomes.size - synced;
-    const releasesFound = [...outcomes.values()].reduce(
-      (total, item) => total + (item.success ? item.releases_found || 0 : 0),
-      0,
-    );
-    for (const artist of outcomes.values()) {
-      if (artist.success) continue;
-      const failure = document.createElement("li");
-      failure.textContent = `${artist.username}: ${artist.error}`;
-      resultsList.append(failure);
-    }
-    setMessage(
-      message,
-      synced + failed === 0
-        ? "There are no artists to sync yet."
-        : `Synced ${synced} artists; found ${releasesFound} recent releases. ${failed} failed.`,
-      failed > 0,
-    );
-    if (failed === 0) resultsList.replaceChildren();
-    await refreshDashboard();
-  } catch (error) {
-    setMessage(message, error.message, true);
-  } finally {
-    syncButton.disabled = false;
   }
 });
 

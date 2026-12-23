@@ -14,7 +14,7 @@ database_id = "3792d574-ae26-4a0b-a162-7f458ef64512"
 migrations_dir = "migrations"
 
 [triggers]
-crons = ["*/3 * * * *"]
+crons = ["*/6 * * * *"]
 
 [[routes]]
 pattern = "releases.behrooz.review"

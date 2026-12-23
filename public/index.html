@@ -14,7 +14,7 @@
           <span class="brand-mark" aria-hidden="true">SC</span>
           <span>Release tracker</span>
         </a>
-        <span class="sync-note"><span class="status-dot"></span> Syncs every 6 hours</span>
+        <span class="sync-note"><span class="status-dot"></span> Syncs every 12 hours</span>
       </header>
 
       <section class="intro">
@@ -32,12 +32,7 @@
             </div>
             <span id="artist-count" class="count-badge">0 artists</span>
           </div>
-          <div class="artist-actions">
-            <button id="sync-now" class="sync-button" type="button">Sync all now <span aria-hidden="true">↻</span></button>
-          </div>
-          <p class="public-notice">This watchlist is public. Anyone can add or remove artists or start a sync.</p>
-          <p id="sync-message" class="message" role="status"></p>
-          <ul id="sync-results" class="batch-results" aria-live="polite"></ul>
+          <p class="public-notice">This watchlist is public. Anyone can add or remove artists.</p>
           <form id="artist-form" class="inline-form add-form">
             <label class="sr-only" for="profiles">SoundCloud artist profile URLs or IDs, one per line</label>
             <textarea id="profiles" name="profiles" rows="3" placeholder="Paste profile URLs or artist IDs, one per line" required></textarea>
