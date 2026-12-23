@@ -6,7 +6,7 @@ afterEach(() => {
 });
 
 describe("fetchArtistReleases", () => {
-  it("returns recent singles and albums with combined album plays", async () => {
+  it("returns recent singles and expandable album collections with combined plays", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input));
       if (url.hostname === "secure.soundcloud.com") {
@@ -45,14 +45,24 @@ describe("fetchArtistReleases", () => {
             urn: "soundcloud:playlists:5",
             title: "Recent album",
             permalink_url: "https://soundcloud.com/artist/sets/recent-album",
-            playlist_type: "album",
+            playlist_type: "ep",
             release_year: 2026,
             release_month: 11,
             release_day: 1,
             track_count: 2,
             tracks: [
-              { urn: "soundcloud:tracks:2", playback_count: 10 },
-              { urn: "soundcloud:tracks:3", playback_count: 6 },
+              {
+                urn: "soundcloud:tracks:2",
+                title: "Album track",
+                permalink_url: "https://soundcloud.com/artist/album-track",
+                playback_count: 10,
+              },
+              {
+                urn: "soundcloud:tracks:3",
+                title: "Second track",
+                permalink_url: "https://soundcloud.com/artist/second-track",
+                playback_count: 6,
+              },
             ],
           },
         ],
@@ -86,9 +96,26 @@ describe("fetchArtistReleases", () => {
         expect.objectContaining({
           id: "playlist:soundcloud:playlists:5",
           release_type: "album",
+          collection_type: "ep",
           playback_count: 16,
           track_count: 2,
           release_date: "2026-11-01",
+          tracks: [
+            {
+              track_id: "soundcloud:tracks:2",
+              title: "Album track",
+              permalink_url: "https://soundcloud.com/artist/album-track",
+              playback_count: 10,
+              position: 0,
+            },
+            {
+              track_id: "soundcloud:tracks:3",
+              title: "Second track",
+              permalink_url: "https://soundcloud.com/artist/second-track",
+              playback_count: 6,
+              position: 1,
+            },
+          ],
         }),
       ]),
     );

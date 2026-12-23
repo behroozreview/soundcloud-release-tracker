@@ -113,16 +113,35 @@ async function loadReleases() {
     }
     const detail = document.createElement("div");
     detail.className = "release-detail";
+    const titleRow = document.createElement("div");
+    titleRow.className = "release-title-row";
     const title = document.createElement("a");
     title.className = "release-title";
     title.href = release.permalink_url;
     title.target = "_blank";
     title.rel = "noreferrer";
     title.textContent = release.title;
+    titleRow.append(title);
+    if (release.release_type === "album" && release.tracks?.length) {
+      const tracksId = `tracks-${release.id}`;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "track-toggle";
+      toggle.textContent = "+";
+      toggle.setAttribute("aria-label", `Show tracks for ${release.title}`);
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.setAttribute("aria-controls", tracksId);
+      titleRow.append(toggle);
+    }
     const meta = document.createElement("div");
     meta.className = "release-meta";
-    meta.textContent = `${release.release_type === "album" ? "Album" : "Single"} · ${dateFormat.format(new Date(`${release.release_date}T00:00:00.000Z`))}${release.release_type === "album" ? ` · ${release.track_count} tracks` : ""}`;
-    detail.append(title, meta);
+    const collectionLabel = release.collection_type === "ep"
+      ? "EP"
+      : release.collection_type === "compilation"
+        ? "Compilation"
+        : "Album";
+    meta.textContent = `${release.release_type === "album" ? collectionLabel : "Single"} · ${dateFormat.format(new Date(`${release.release_date}T00:00:00.000Z`))}${release.release_type === "album" ? ` · ${release.track_count} tracks` : ""}`;
+    detail.append(titleRow, meta);
     const plays = document.createElement("div");
     plays.className = "plays";
     const count = document.createElement("strong");
@@ -131,6 +150,34 @@ async function loadReleases() {
     label.textContent = release.release_type === "album" ? "combined plays" : "plays";
     plays.append(count, label);
     card.append(cover, detail, plays);
+    if (release.release_type === "album" && release.tracks?.length) {
+      const tracks = document.createElement("div");
+      tracks.className = "track-list";
+      tracks.id = `tracks-${release.id}`;
+      tracks.hidden = true;
+      for (const track of release.tracks) {
+        const row = document.createElement("div");
+        row.className = "track-row";
+        const trackTitle = document.createElement("a");
+        trackTitle.href = track.permalink_url;
+        trackTitle.target = "_blank";
+        trackTitle.rel = "noreferrer";
+        trackTitle.textContent = track.title;
+        const trackPlays = document.createElement("span");
+        trackPlays.textContent = `${Number(track.playback_count).toLocaleString()} plays`;
+        row.append(trackTitle, trackPlays);
+        tracks.append(row);
+      }
+      const toggle = titleRow.querySelector(".track-toggle");
+      toggle.addEventListener("click", () => {
+        const expanded = toggle.getAttribute("aria-expanded") !== "true";
+        toggle.setAttribute("aria-expanded", String(expanded));
+        toggle.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} tracks for ${release.title}`);
+        toggle.textContent = expanded ? "-" : "+";
+        tracks.hidden = !expanded;
+      });
+      card.append(tracks);
+    }
     releaseList.append(card);
   }
 }

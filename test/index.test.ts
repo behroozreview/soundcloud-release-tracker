@@ -194,6 +194,68 @@ describe("POST /api/artists", () => {
   });
 });
 
+describe("GET /api/releases", () => {
+  it("returns collection track details alongside the album card", async () => {
+    const album = {
+      id: "playlist:soundcloud:playlists:5",
+      artist_id: "soundcloud:users:42",
+      release_type: "album",
+      collection_type: "ep",
+      title: "Barkhaste Az Goor",
+      permalink_url: "https://soundcloud.com/artist/sets/barkhaste-az-goor",
+      artwork_url: null,
+      release_date: "2026-12-23",
+      playback_count: 21,
+      track_count: 2,
+      artist_name: "Artist",
+      artist_url: "https://soundcloud.com/artist",
+    };
+    const db = {
+      prepare: (sql: string) => ({
+        bind: () => ({
+          all: async () => ({
+            results: sql.includes("FROM release_tracks")
+              ? [
+                  {
+                    release_id: album.id,
+                    track_id: "soundcloud:tracks:1",
+                    title: "First track",
+                    permalink_url: "https://soundcloud.com/artist/first-track",
+                    playback_count: 12,
+                    position: 0,
+                  },
+                  {
+                    release_id: album.id,
+                    track_id: "soundcloud:tracks:2",
+                    title: "Second track",
+                    permalink_url: "https://soundcloud.com/artist/second-track",
+                    playback_count: 9,
+                    position: 1,
+                  },
+                ]
+              : [album],
+          }),
+        }),
+      }),
+    } as Parameters<typeof worker.fetch>[1]["DB"];
+
+    const response = await worker.fetch(
+      new Request("https://tracker.test/api/releases?week=2026-12-21"),
+      { DB: db } as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      week_start: "2026-12-21",
+      releases: [{ ...album, tracks: expect.arrayContaining([
+        expect.objectContaining({ title: "First track", playback_count: 12 }),
+        expect.objectContaining({ title: "Second track", playback_count: 9 }),
+      ]) }],
+    });
+  });
+});
+
 describe("scheduled artist sync", () => {
   it("prunes and skips artists at 100 followers, then resumes above 100", async () => {
     const artistId = "soundcloud:users:123";

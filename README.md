@@ -1,6 +1,6 @@
 # SoundCloud Release Tracker
 
-A public dashboard that tracks SoundCloud artists' singles and albums from the last year. Releases are refreshed every 12 hours, with a weekly view sortable by date, artist, title, and plays.
+A public dashboard that tracks SoundCloud artists' singles, albums, and EPs from the last year. Releases are refreshed every 12 hours, with a weekly view sortable by date, artist, title, and plays.
 
 The public dashboard is read-only and shows the weekly release chart and tracked-artist list. Artist management is available at `/admin`, protected by an admin password; changes to artists are also enforced as authenticated API operations. Set the `ADMIN_PASSWORD` Worker secret before using admin login. New profiles are accepted only when SoundCloud reports more than 100 followers; their releases are fetched immediately. Each accepted profile is saved to D1, and batch results report successes and per-profile failures. During every scheduled scan, follower counts are checked again: artists at or below 100 (or without a verifiable count) have their stored releases removed and are skipped. They are automatically scanned for releases again once their count rises above 100. Scheduled syncs are rate-limited and resumable: the Worker processes up to 7 artists every 6 minutes, cycling through the full watchlist.
 
@@ -12,7 +12,7 @@ Cloudflare Workers, D1, and Cron Triggers are a good fit for this small, mostly 
 
 The app uses SoundCloud's official API and its OAuth 2.1 client-credentials flow for public resources. Register an application in [SoundCloud Your Apps](https://soundcloud.com/you/apps) and provide its client ID and secret as Worker secrets. Do not put these credentials in browser code or commit them to GitHub.
 
-Play counts are the current public totals returned by SoundCloud, not a measurement of plays gained during the week. An album's play count is the sum of the public counts for its tracks. Releases with no explicit release date use the upload/creation date. Album detection uses SoundCloud playlist types `album` and `compilation`; standalone tracks that are included in an album are excluded when their album track list is available. The API returns paginated public collections; each artist sync checks up to 20 pages of tracks and playlists.
+Play counts are the current public totals returned by SoundCloud, not a measurement of plays gained during the week. An album or EP's displayed play count is the sum of the public counts for its tracks, and its expandable card lists each track with its current count. Releases with no explicit release date use the upload/creation date. Collection detection uses SoundCloud playlist types `album`, `compilation`, and `ep`; standalone tracks that are included in a collection are excluded when its track list is available. The API returns paginated public collections; each artist sync checks up to 20 pages of tracks and playlists.
 
 ## Local development
 

@@ -7,16 +7,28 @@ export interface SoundCloudUser {
   followers_count?: number;
 }
 
+export type ReleaseCollectionType = "album" | "compilation" | "ep";
+
+export interface AlbumTrackRecord {
+  track_id: string;
+  title: string;
+  permalink_url: string;
+  playback_count: number;
+  position: number;
+}
+
 export interface ReleaseRecord {
   id: string;
   artist_id: string;
   release_type: "single" | "album";
+  collection_type?: ReleaseCollectionType;
   title: string;
   permalink_url: string;
   artwork_url: string | null;
   release_date: string;
   playback_count: number;
   track_count: number;
+  tracks?: AlbumTrackRecord[];
 }
 
 interface ApiUser {
@@ -58,6 +70,10 @@ interface ApiPlaylist extends ReleaseDateFields {
 interface Collection<T> {
   collection?: T[];
   next_href?: string;
+}
+
+function isReleaseCollectionType(value: string): value is ReleaseCollectionType {
+  return value === "album" || value === "compilation" || value === "ep";
 }
 
 interface Env {
@@ -282,6 +298,7 @@ async function collection<T>(
   token: string,
   cutoff: string,
   dated: (item: T) => string | null,
+  filterByCutoff = true,
 ): Promise<T[]> {
   const items: T[] = [];
   let nextUrl: string | null = url.href;
@@ -297,10 +314,12 @@ async function collection<T>(
       console.warn(`SoundCloud collection reached the ${MAX_PAGES}-page sync limit.`);
     }
   }
-  return items.filter((item) => {
-    const date = dated(item);
-    return date !== null && date >= cutoff;
-  });
+  return filterByCutoff
+    ? items.filter((item) => {
+        const date = dated(item);
+        return date !== null && date >= cutoff;
+      })
+    : items;
 }
 
 export async function fetchArtistReleases(
@@ -327,15 +346,16 @@ export async function fetchArtistReleases(
 
   const [tracks, playlists] = await Promise.all([
     collection<ApiTrack>(tracksUrl, accessToken, cutoff, dateForRelease),
-    collection<ApiPlaylist>(playlistsUrl, accessToken, cutoff, dateForRelease),
+    collection<ApiPlaylist>(playlistsUrl, accessToken, cutoff, dateForRelease, false),
   ]);
 
-  const albums = playlists.filter((playlist) =>
-    ["album", "compilation"].includes((playlist.playlist_type ?? "").toLowerCase()),
-  );
+  const collections = playlists.flatMap((playlist) => {
+    const collectionType = (playlist.playlist_type ?? "").toLowerCase();
+    return isReleaseCollectionType(collectionType) ? [{ playlist, collectionType }] : [];
+  });
   const albumTrackIds = new Set(
-    albums.flatMap((album) =>
-      (album.tracks ?? []).map((track) => track.urn ?? (track.id ? String(track.id) : "")),
+    collections.flatMap(({ playlist }) =>
+      (playlist.tracks ?? []).map((track) => track.urn ?? (track.id ? String(track.id) : "")),
     ),
   );
 
@@ -358,21 +378,35 @@ export async function fetchArtistReleases(
     });
   }
 
-  for (const album of albums) {
-    const id = album.urn ?? (album.id ? String(album.id) : null);
-    const releaseDate = dateForRelease(album);
-    if (!id || !album.title || !album.permalink_url || !releaseDate || releaseDate < cutoff) continue;
-    const albumTracks = album.tracks ?? [];
+  for (const { playlist, collectionType } of collections) {
+    const releaseDate = dateForRelease(playlist);
+    if (!releaseDate || releaseDate < cutoff) continue;
+
+    const id = playlist.urn ?? (playlist.id ? String(playlist.id) : null);
+    if (!id || !playlist.title || !playlist.permalink_url) continue;
+    const albumTracks = playlist.tracks ?? [];
     releases.push({
       id: `playlist:${id}`,
       artist_id: artist.id,
       release_type: "album",
-      title: album.title,
-      permalink_url: album.permalink_url,
-      artwork_url: album.artwork_url ?? null,
+      collection_type: collectionType,
+      title: playlist.title,
+      permalink_url: playlist.permalink_url,
+      artwork_url: playlist.artwork_url ?? null,
       release_date: releaseDate,
       playback_count: albumTracks.reduce((sum, track) => sum + (track.playback_count ?? 0), 0),
-      track_count: album.track_count ?? albumTracks.length,
+      track_count: playlist.track_count ?? albumTracks.length,
+      tracks: albumTracks.flatMap((track, position) => {
+        const trackId = track.urn ?? (track.id ? String(track.id) : null);
+        if (!trackId || !track.title || !track.permalink_url) return [];
+        return [{
+          track_id: trackId,
+          title: track.title,
+          permalink_url: track.permalink_url,
+          playback_count: track.playback_count ?? 0,
+          position,
+        }];
+      }),
     });
   }
   return releases;

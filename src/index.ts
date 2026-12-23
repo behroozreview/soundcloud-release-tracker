@@ -3,6 +3,8 @@ import {
   getAccessToken,
   resolveArtist,
   SoundCloudError,
+  type AlbumTrackRecord,
+  type ReleaseCollectionType,
   type ReleaseRecord,
 } from "./soundcloud";
 
@@ -23,9 +25,14 @@ interface ArtistRow {
   added_at: string;
 }
 
-interface ReleaseRow extends ReleaseRecord {
+interface ReleaseRow extends Omit<ReleaseRecord, "collection_type" | "tracks"> {
+  collection_type: ReleaseCollectionType | null;
   artist_name: string;
   artist_url: string;
+}
+
+interface ReleaseTrackRow extends AlbumTrackRecord {
+  release_id: string;
 }
 
 interface ArtistSyncResult {
@@ -274,7 +281,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const direction = url.searchParams.get("order") === "asc" ? "ASC" : "DESC";
     const releases = await env.DB.prepare(
       `SELECT r.id, r.artist_id, r.release_type, r.title, r.permalink_url, r.artwork_url,
-              r.release_date, r.playback_count, r.track_count, a.name AS artist_name,
+              r.collection_type, r.release_date, r.playback_count, r.track_count, a.name AS artist_name,
               a.permalink_url AS artist_url
        FROM releases r JOIN artists a ON a.id = r.artist_id
        WHERE r.release_date >= ? AND r.release_date < ?
@@ -282,7 +289,40 @@ async function api(request: Request, env: Env): Promise<Response> {
     )
       .bind(weekStart, weekEnd.toISOString().slice(0, 10))
       .all<ReleaseRow>();
-    return json({ week_start: weekStart, releases: releases.results });
+    const albumIds = releases.results
+      .filter((release) => release.release_type === "album")
+      .map((release) => release.id);
+    const tracksByRelease = new Map<string, AlbumTrackRecord[]>();
+    for (let start = 0; start < albumIds.length; start += 100) {
+      const batchIds = albumIds.slice(start, start + 100);
+      const trackRows = await env.DB.prepare(
+        `SELECT release_id, track_id, title, permalink_url, playback_count, position
+         FROM release_tracks WHERE release_id IN (${batchIds.map(() => "?").join(",")})
+         ORDER BY release_id, position`,
+      )
+        .bind(...batchIds)
+        .all<ReleaseTrackRow>();
+      for (const track of trackRows.results) {
+        const collection = tracksByRelease.get(track.release_id) ?? [];
+        collection.push({
+          track_id: track.track_id,
+          title: track.title,
+          permalink_url: track.permalink_url,
+          playback_count: track.playback_count,
+          position: track.position,
+        });
+        tracksByRelease.set(track.release_id, collection);
+      }
+    }
+
+    return json({
+      week_start: weekStart,
+      releases: releases.results.map((release) =>
+        release.release_type === "album"
+          ? { ...release, tracks: tracksByRelease.get(release.id) ?? [] }
+          : release,
+      ),
+    });
   }
 
   throw new HttpError("API route not found.", 404);
@@ -312,11 +352,12 @@ async function saveReleases(db: D1Database, releases: ReleaseRecord[]): Promise<
       db
         .prepare(
           `INSERT INTO releases
-           (id, artist_id, release_type, title, permalink_url, artwork_url, release_date,
+           (id, artist_id, release_type, collection_type, title, permalink_url, artwork_url, release_date,
             playback_count, track_count, last_synced_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET artist_id = excluded.artist_id,
              release_type = excluded.release_type, title = excluded.title,
+             collection_type = excluded.collection_type,
              permalink_url = excluded.permalink_url, artwork_url = excluded.artwork_url,
              release_date = excluded.release_date, playback_count = excluded.playback_count,
              track_count = excluded.track_count, last_synced_at = excluded.last_synced_at`,
@@ -325,6 +366,7 @@ async function saveReleases(db: D1Database, releases: ReleaseRecord[]): Promise<
           release.id,
           release.artist_id,
           release.release_type,
+          release.collection_type ?? null,
           release.title,
           release.permalink_url,
           release.artwork_url,
@@ -335,6 +377,40 @@ async function saveReleases(db: D1Database, releases: ReleaseRecord[]): Promise<
         ),
     );
     await db.batch(statements);
+  }
+
+  for (const release of releases.filter((item) => item.release_type === "album")) {
+    await db.prepare("DELETE FROM release_tracks WHERE release_id = ?").bind(release.id).run();
+    const trackStatements = (release.tracks ?? []).map((track) =>
+      db
+        .prepare(
+          `INSERT INTO release_tracks
+           (release_id, track_id, title, permalink_url, playback_count, position)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          release.id,
+          track.track_id,
+          track.title,
+          track.permalink_url,
+          track.playback_count,
+          track.position,
+        ),
+    );
+    for (let start = 0; start < trackStatements.length; start += 100) {
+      await db.batch(trackStatements.slice(start, start + 100));
+    }
+
+    const obsoleteTrackStatements = (release.tracks ?? []).map((track) =>
+      db
+        .prepare(
+          "DELETE FROM releases WHERE id = ? AND artist_id = ? AND release_type = 'single'",
+        )
+        .bind(`track:${track.track_id}`, release.artist_id),
+    );
+    for (let start = 0; start < obsoleteTrackStatements.length; start += 100) {
+      await db.batch(obsoleteTrackStatements.slice(start, start + 100));
+    }
   }
 }
 
