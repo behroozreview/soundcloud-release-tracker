@@ -27,6 +27,14 @@ interface ReleaseRow extends ReleaseRecord {
   artist_url: string;
 }
 
+interface ArtistSyncResult {
+  artist_id: string;
+  username: string;
+  success: boolean;
+  releases_found?: number;
+  error?: string;
+}
+
 const SORT_COLUMNS: Record<string, string> = {
   release_date: "r.release_date",
   artist: "a.name COLLATE NOCASE",
@@ -119,6 +127,10 @@ async function api(request: Request, env: Env): Promise<Response> {
     });
   }
 
+  if (request.method === "POST" && url.pathname === "/api/sync") {
+    return json(await syncArtists(env));
+  }
+
   const artistPath = url.pathname.match(/^\/api\/artists\/([^/]+)$/);
   if (request.method === "DELETE" && artistPath) {
     const result = await env.DB.prepare("DELETE FROM artists WHERE id = ?")
@@ -200,27 +212,68 @@ async function saveReleases(db: D1Database, releases: ReleaseRecord[]): Promise<
   }
 }
 
-async function scheduled(env: Env): Promise<void> {
+async function syncArtists(env: Env): Promise<{
+  total: number;
+  synced: number;
+  failed: number;
+  releases_found: number;
+  results: ArtistSyncResult[];
+}> {
   const artists = await env.DB.prepare(
     "SELECT id, name, username, permalink_url, avatar_url FROM artists",
   ).all<ArtistRow>();
+  const results: ArtistSyncResult[] = [];
+  if (artists.results.length === 0) {
+    return { total: 0, synced: 0, failed: 0, releases_found: 0, results };
+  }
+
   const cutoffDate = new Date();
   cutoffDate.setUTCFullYear(cutoffDate.getUTCFullYear() - 1);
   const cutoff = cutoffDate.toISOString().slice(0, 10);
-  const token = artists.results.length > 0 ? await getAccessToken(env) : null;
+  const token = await getAccessToken(env);
 
   for (const artist of artists.results) {
     try {
-      const releases = await fetchArtistReleases(artist, env, undefined, token ?? undefined);
+      const releases = await fetchArtistReleases(artist, env, undefined, token);
       await saveReleases(env.DB, releases);
       await env.DB.prepare("DELETE FROM releases WHERE artist_id = ? AND release_date < ?")
         .bind(artist.id, cutoff)
         .run();
       console.log(`Synced ${artist.username}: ${releases.length} releases`);
+      results.push({
+        artist_id: artist.id,
+        username: artist.username,
+        success: true,
+        releases_found: releases.length,
+      });
     } catch (error) {
       console.error(`Failed to sync ${artist.username}:`, error);
+      results.push({
+        artist_id: artist.id,
+        username: artist.username,
+        success: false,
+        error:
+          error instanceof SoundCloudError
+            ? error.message
+            : "Sync failed. Check the Worker logs.",
+      });
     }
   }
+  const synced = results.filter((result) => result.success).length;
+  return {
+    total: artists.results.length,
+    synced,
+    failed: results.length - synced,
+    releases_found: results.reduce((sum, result) => sum + (result.releases_found ?? 0), 0),
+    results,
+  };
+}
+
+async function scheduled(env: Env): Promise<void> {
+  const result = await syncArtists(env);
+  console.log(
+    `Scheduled sync complete: ${result.synced}/${result.total} artists; ${result.releases_found} releases; ${result.failed} failed`,
+  );
 }
 
 export default {

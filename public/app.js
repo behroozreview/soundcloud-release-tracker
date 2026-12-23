@@ -1,6 +1,7 @@
 const artistForm = document.querySelector("#artist-form");
 const artistList = document.querySelector("#artist-list");
 const releaseList = document.querySelector("#releases");
+const syncButton = document.querySelector("#sync-now");
 let sortOrder = "desc";
 
 function setMessage(element, text, isError = false) {
@@ -179,6 +180,35 @@ artistForm.addEventListener("submit", async (event) => {
     setMessage(message, error.message, true);
   } finally {
     button.disabled = false;
+  }
+});
+
+syncButton.addEventListener("click", async () => {
+  const message = document.querySelector("#sync-message");
+  const resultsList = document.querySelector("#sync-results");
+  syncButton.disabled = true;
+  resultsList.replaceChildren();
+  setMessage(message, "Syncing all tracked artists…");
+  try {
+    const result = await api("/api/sync", { method: "POST" });
+    setMessage(
+      message,
+      result.total === 0
+        ? "There are no artists to sync yet."
+        : `Synced ${result.synced} of ${result.total} artists; found ${result.releases_found} recent releases. ${result.failed} failed.`,
+      result.failed > 0,
+    );
+    for (const artist of result.results) {
+      if (artist.success) continue;
+      const failure = document.createElement("li");
+      failure.textContent = `${artist.username}: ${artist.error}`;
+      resultsList.append(failure);
+    }
+    await refreshDashboard();
+  } catch (error) {
+    setMessage(message, error.message, true);
+  } finally {
+    syncButton.disabled = false;
   }
 });
 

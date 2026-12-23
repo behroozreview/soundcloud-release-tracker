@@ -49,6 +49,11 @@ h1 em { color: var(--orange); font-weight: 600; }
 .message.error { color: #b64435; }
 .artists-panel { margin-top: 2px; }
 .count-badge { padding: 7px 10px; border-radius: 20px; background: #f4f0e8; color: var(--muted); font-size: 11px; }
+.artist-actions { display: flex; align-items: center; gap: 9px; }
+.sync-button { min-height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: #33332c; font-size: 11px; font-weight: 600; }
+.sync-button:hover { border-color: var(--orange); color: var(--orange); }
+.sync-button:disabled { cursor: wait; opacity: .6; }
+.sync-button span { margin-left: 5px; font-size: 15px; }
 .artist-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; }
 .public-notice { margin: 14px 0 -7px; color: var(--muted); font-size: 11px; }
 .form-hint { margin: 8px 0 0; color: var(--muted); font-size: 10px; }
