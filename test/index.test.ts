@@ -1,5 +1,65 @@
-import { describe, expect, it } from "vitest";
-import { getWeekStart, parseProfileInputs } from "../src/index";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import worker, {
+  getWeekStart,
+  hasMoreThanMinimumFollowers,
+  parseProfileInputs,
+} from "../src/index";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("hasMoreThanMinimumFollowers", () => {
+  it("accepts only a reported count strictly above 100", () => {
+    expect(hasMoreThanMinimumFollowers(100)).toBe(false);
+    expect(hasMoreThanMinimumFollowers(101)).toBe(true);
+    expect(hasMoreThanMinimumFollowers(undefined)).toBe(false);
+  });
+});
+
+describe("POST /api/artists", () => {
+  it("does not fetch releases for a profile with 100 followers", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.hostname === "secure.soundcloud.com") {
+        return Response.json({ access_token: "test-token" });
+      }
+      if (url.pathname === "/users/123") {
+        return Response.json({
+          id: 123,
+          username: "artist",
+          permalink_url: "https://soundcloud.com/artist",
+          followers_count: 100,
+        });
+      }
+      throw new Error(`Unexpected SoundCloud request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await worker.fetch(
+      new Request("https://tracker.test/api/artists", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profiles: ["123"] }),
+      }),
+      {
+        SOUNDCLOUD_CLIENT_ID: "client-id",
+        SOUNDCLOUD_CLIENT_SECRET: "client-secret",
+      } as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      results: [
+        {
+          success: false,
+          error: "Only artists with more than 100 followers can be added.",
+        },
+      ],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("getWeekStart", () => {
   it("returns the Monday for dates throughout a week", () => {

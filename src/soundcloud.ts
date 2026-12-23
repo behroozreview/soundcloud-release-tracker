@@ -4,6 +4,7 @@ export interface SoundCloudUser {
   username: string;
   permalink_url: string;
   avatar_url: string | null;
+  followers_count?: number;
 }
 
 export interface ReleaseRecord {
@@ -24,6 +25,7 @@ interface ApiUser {
   username?: string;
   permalink_url?: string;
   avatar_url?: string | null;
+  followers_count?: number;
 }
 
 interface ReleaseDateFields {
@@ -188,6 +190,9 @@ function userFromApi(user: ApiUser): SoundCloudUser {
     username: user.username,
     permalink_url: user.permalink_url,
     avatar_url: user.avatar_url ?? null,
+    ...(typeof user.followers_count === "number"
+      ? { followers_count: user.followers_count }
+      : {}),
   };
 }
 

@@ -43,6 +43,7 @@ const SORT_COLUMNS: Record<string, string> = {
 };
 const MAX_BATCH_PROFILES = 7;
 const SYNC_BATCH_SIZE = 7;
+const MINIMUM_FOLLOWERS = 100;
 
 class HttpError extends Error {
   constructor(
@@ -80,6 +81,10 @@ export function parseProfileInputs(value: unknown): string[] {
   return profiles;
 }
 
+export function hasMoreThanMinimumFollowers(followersCount: number | undefined): boolean {
+  return typeof followersCount === "number" && followersCount > MINIMUM_FOLLOWERS;
+}
+
 async function api(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/api/artists") {
@@ -103,6 +108,14 @@ async function api(request: Request, env: Env): Promise<Response> {
     for (const profile of profiles) {
       try {
         const artist = await resolveArtist(profile, env, token);
+        if (!hasMoreThanMinimumFollowers(artist.followers_count)) {
+          throw new SoundCloudError(
+            artist.followers_count === undefined
+              ? "SoundCloud did not return a follower count, so this profile could not be verified."
+              : `Only artists with more than ${MINIMUM_FOLLOWERS} followers can be added.`,
+            422,
+          );
+        }
         const releases = await fetchArtistReleases(artist, env, undefined, token);
         await saveArtistAndReleases(env.DB, artist, releases);
         results.push({ profile, success: true, artist, releases_found: releases.length });

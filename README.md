@@ -2,7 +2,7 @@
 
 A public dashboard that tracks SoundCloud artists' singles and albums from the last year. Releases are refreshed every 12 hours, with a weekly view sortable by date, artist, title, and plays.
 
-The watchlist is manually curated through the public dashboard: anyone can add or remove artists, individually or in batches of up to 7 (one ID or profile URL per line). Each profile is resolved through the official API and saved to D1; batch results report successes and per-profile failures. New artists are fetched immediately. Scheduled syncs are rate-limited and resumable: the Worker processes up to 7 artists every 6 minutes, cycling through the full watchlist.
+The watchlist is manually curated through the public dashboard: anyone can add or remove artists, individually or in batches of up to 7 (one ID or profile URL per line). New profiles are accepted only when SoundCloud reports more than 100 followers; their releases are fetched immediately. Each accepted profile is saved to D1, and batch results report successes and per-profile failures. Scheduled syncs are rate-limited and resumable: the Worker processes up to 7 artists every 6 minutes, cycling through the full watchlist.
 
 ## Why Cloudflare
 
