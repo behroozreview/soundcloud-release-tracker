@@ -115,13 +115,22 @@ async function loadReleases() {
     detail.className = "release-detail";
     const titleRow = document.createElement("div");
     titleRow.className = "release-title-row";
+    const artist = document.createElement("a");
+    artist.className = "release-artist";
+    artist.href = release.artist_url;
+    artist.target = "_blank";
+    artist.rel = "noreferrer";
+    artist.textContent = release.artist_name;
+    const separator = document.createElement("span");
+    separator.className = "release-separator";
+    separator.textContent = " - ";
     const title = document.createElement("a");
     title.className = "release-title";
     title.href = release.permalink_url;
     title.target = "_blank";
     title.rel = "noreferrer";
     title.textContent = release.title;
-    titleRow.append(title);
+    titleRow.append(artist, separator, title);
     if (release.release_type === "album" && release.tracks?.length) {
       const tracksId = `tracks-${release.id}`;
       const toggle = document.createElement("button");
