@@ -562,11 +562,13 @@ function truncateTelegramText(text: string, maxLength: number): string {
 }
 
 function formatReleaseNotification(artistName: string, release: ReleaseRecord): string {
-  const header = `${artistName} - ${release.title}\n${release.permalink_url}\n`;
-  const description = release.description?.trim() ?? "";
-  const headerText = truncateTelegramText(header, 4096);
-  const remainingLength = Math.max(0, 4096 - Array.from(headerText).length);
-  return `${headerText}${truncateTelegramText(description, remainingLength)}`;
+  const permalink = new URL(release.permalink_url);
+  const cleanParams = new URLSearchParams();
+  permalink.searchParams.forEach((value, key) => {
+    if (!key.toLowerCase().startsWith("utm_")) cleanParams.append(key, value);
+  });
+  permalink.search = cleanParams.toString();
+  return truncateTelegramText(`${artistName} - ${release.title}\n${permalink.toString()}`, 4096);
 }
 
 function notificationDateCutoff(today: string): string {

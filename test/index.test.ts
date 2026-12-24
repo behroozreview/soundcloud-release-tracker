@@ -710,7 +710,7 @@ describe("scheduled artist sync", () => {
             {
               urn: "soundcloud:playlists:55",
               title: "New EP",
-              permalink_url: "https://soundcloud.com/artist/sets/new-ep",
+              permalink_url: "https://soundcloud.com/artist/sets/new-ep?utm_medium=api&utm_campaign=social_sharing&utm_source=id_123&ref=share",
               description: "EP description from SoundCloud.",
               playlist_type: "ep",
               created_at: new Date().toISOString(),
@@ -750,7 +750,7 @@ describe("scheduled artist sync", () => {
     expect(telegramMessages).toEqual([
       {
         chat_id: "@music-channel",
-        text: "artist - New EP\nhttps://soundcloud.com/artist/sets/new-ep\nEP description from SoundCloud.",
+        text: "artist - New EP\nhttps://soundcloud.com/artist/sets/new-ep?ref=share",
         disable_web_page_preview: false,
       },
     ]);
