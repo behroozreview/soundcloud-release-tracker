@@ -59,6 +59,7 @@ const SORT_COLUMNS: Record<string, string> = {
 const MAX_BATCH_PROFILES = 7;
 const SYNC_BATCH_SIZE = 7;
 const MINIMUM_FOLLOWERS = 100;
+const TELEGRAM_NOTIFICATION_WINDOW_DAYS = 7;
 const ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60;
 const ADMIN_SESSION_COOKIE = "release_tracker_admin";
 
@@ -358,6 +359,8 @@ async function saveReleases(
   notificationArtistName?: string,
 ): Promise<void> {
   const syncedAt = new Date().toISOString();
+  const notificationToday = new Date().toISOString().slice(0, 10);
+  const notificationCutoff = notificationDateCutoff(notificationToday);
   const batchSize = notificationArtistName ? 50 : 100;
   for (let start = 0; start < releases.length; start += batchSize) {
     const releaseBatch = releases.slice(start, start + batchSize);
@@ -403,16 +406,22 @@ async function saveReleases(
           syncedAt,
         );
       const insertStatements = [saveRelease];
-      if (notificationArtistName && !existingIds.has(release.id)) {
+      if (
+        notificationArtistName &&
+        !existingIds.has(release.id) &&
+        release.release_date >= notificationCutoff &&
+        release.release_date <= notificationToday
+      ) {
         insertStatements.push(
           db
             .prepare(
-              `INSERT OR IGNORE INTO release_notifications (release_id, message_text)
-               VALUES (?, ?)`,
+              `INSERT OR IGNORE INTO release_notifications (release_id, message_text, release_date)
+               VALUES (?, ?, ?)`,
             )
             .bind(
               release.id,
               formatReleaseNotification(notificationArtistName, release),
+              release.release_date,
             ),
         );
       }
@@ -470,10 +479,26 @@ function formatReleaseNotification(artistName: string, release: ReleaseRecord): 
   return `${headerText}${truncateTelegramText(description, remainingLength)}`;
 }
 
+function notificationDateCutoff(today: string): string {
+  const cutoff = new Date(`${today}T00:00:00.000Z`);
+  cutoff.setUTCDate(cutoff.getUTCDate() - (TELEGRAM_NOTIFICATION_WINDOW_DAYS - 1));
+  return cutoff.toISOString().slice(0, 10);
+}
+
 async function sendPendingReleaseNotifications(env: Env): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  const cutoff = notificationDateCutoff(today);
+  await env.DB.prepare(
+    `DELETE FROM release_notifications
+     WHERE sent_at IS NULL AND (release_date IS NULL OR release_date < ? OR release_date > ?)`,
+  )
+    .bind(cutoff, today)
+    .run();
+
   const pending = await env.DB.prepare(
     `SELECT release_id, message_text FROM release_notifications
-     WHERE sent_at IS NULL ORDER BY created_at, release_id LIMIT 20`,
+     WHERE sent_at IS NULL AND release_date >= ? AND release_date <= ?
+     ORDER BY created_at, release_id LIMIT 20`,
   ).all<PendingReleaseNotification>();
   if (pending.results.length === 0) return;
 

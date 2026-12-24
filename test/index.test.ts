@@ -441,10 +441,22 @@ describe("scheduled artist sync", () => {
         permalink_url: "https://soundcloud.com/artist/first-song",
         description: "Track details from SoundCloud.",
         playback_count: 17,
-        created_at: "2026-12-23T00:00:00Z",
+        created_at: new Date().toISOString(),
       };
       if (url.pathname === "/users/123/tracks") {
-        return Response.json({ collection: [track] });
+        return Response.json({
+          collection: [
+            track,
+            {
+              urn: "soundcloud:tracks:10",
+              title: "Old song",
+              permalink_url: "https://soundcloud.com/artist/old-song",
+              description: "A back-catalog track.",
+              playback_count: 99,
+              created_at: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString(),
+            },
+          ],
+        });
       }
       if (url.pathname === "/users/123/playlists") {
         return Response.json({
@@ -455,7 +467,7 @@ describe("scheduled artist sync", () => {
               permalink_url: "https://soundcloud.com/artist/sets/new-ep",
               description: "EP description from SoundCloud.",
               playlist_type: "ep",
-              created_at: "2026-12-23T00:00:00Z",
+              created_at: new Date().toISOString(),
               track_count: 1,
               tracks: [track],
             },
@@ -480,6 +492,7 @@ describe("scheduled artist sync", () => {
     await worker.scheduled(controller, env, context);
 
     expect(releaseIds.has(releaseId)).toBe(true);
+    expect(releaseIds.has("track:soundcloud:tracks:10")).toBe(true);
     expect(notifications.size).toBe(1);
     expect(telegramMessages).toEqual([
       {
