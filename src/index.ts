@@ -589,7 +589,9 @@ async function sendPendingReleaseNotifications(env: Env): Promise<void> {
     `SELECT release_id, message_text FROM release_notifications
      WHERE sent_at IS NULL AND release_date >= ? AND release_date <= ?
      ORDER BY created_at, release_id LIMIT 20`,
-  ).all<PendingReleaseNotification>();
+  )
+    .bind(cutoff, today)
+    .all<PendingReleaseNotification>();
   if (pending.results.length === 0) return;
 
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHANNEL_ID) {

@@ -596,6 +596,7 @@ describe("scheduled artist sync", () => {
     const releaseId = "playlist:soundcloud:playlists:55";
     const releaseIds = new Set<string>();
     const notifications = new Map<string, { message: string; sent: boolean }>();
+    const notificationQueryBindings: unknown[][] = [];
     let cursor = "";
     const execute = (sql: string, bindings: unknown[]) => {
       if (sql.startsWith("INSERT INTO releases")) releaseIds.add(String(bindings[0]));
@@ -634,6 +635,7 @@ describe("scheduled artist sync", () => {
               return { results: [...releaseIds].map((id) => ({ id })) };
             }
             if (sql.includes("FROM release_notifications")) {
+              notificationQueryBindings.push(statement.bindings);
               return {
                 results: [...notifications.entries()]
                   .filter(([, notification]) => !notification.sent)
@@ -738,6 +740,13 @@ describe("scheduled artist sync", () => {
     expect(releaseIds.has(releaseId)).toBe(true);
     expect(releaseIds.has("track:soundcloud:tracks:10")).toBe(true);
     expect(notifications.size).toBe(1);
+    const today = new Date().toISOString().slice(0, 10);
+    const cutoff = new Date(`${today}T00:00:00.000Z`);
+    cutoff.setUTCDate(cutoff.getUTCDate() - 6);
+    expect(notificationQueryBindings).toEqual([
+      [cutoff.toISOString().slice(0, 10), today],
+      [cutoff.toISOString().slice(0, 10), today],
+    ]);
     expect(telegramMessages).toEqual([
       {
         chat_id: "@music-channel",
