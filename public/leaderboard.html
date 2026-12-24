@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f3ee">
+    <title>SoundCloud Song Leaderboards</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="SoundCloud Release Tracker home">
+          <span class="brand-mark" aria-hidden="true">SC</span>
+          <span>Release tracker</span>
+        </a>
+        <nav class="main-nav" aria-label="Main navigation">
+          <a class="nav-link" href="/">Weekly</a>
+          <details class="nav-dropdown">
+            <summary aria-current="page">Leaderboards</summary>
+            <div class="nav-menu">
+              <a href="/leaderboard.html">All-time top 30</a>
+              <a data-year-link href="/leaderboard.html">Yearly top 30</a>
+            </div>
+          </details>
+        </nav>
+        <div class="topbar-actions">
+          <a class="admin-link" href="/admin">Admin</a>
+        </div>
+      </header>
+
+      <section class="intro">
+        <h1 class="radar-title">SoundCloud <span class="radar-accent">charts</span></h1>
+        <p class="lede">The most-played individual songs from the artists on your radar.</p>
+      </section>
+
+      <section class="releases-section leaderboard-section">
+        <div class="section-heading release-heading">
+          <div>
+            <p class="eyebrow">TOP 30 SONGS</p>
+            <h2 id="leaderboard-title">All-time leaderboard</h2>
+            <p id="leaderboard-caption" class="muted">Ranked by current SoundCloud plays.</p>
+          </div>
+          <div class="filters">
+            <label>
+              <span>Release year</span>
+              <select id="leaderboard-year" aria-label="Filter leaderboard by release year">
+                <option value="all">All time</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div id="leaderboard-songs" class="release-list"></div>
+        <p id="leaderboard-message" class="message" role="status"></p>
+      </section>
+      <footer class="footer">
+        <span>Album and EP tracks are ranked individually, not by combined release plays.</span>
+      </footer>
+    </main>
+    <script type="module" src="/leaderboard.js"></script>
+  </body>
+</html>

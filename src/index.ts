@@ -56,9 +56,31 @@ const SORT_COLUMNS: Record<string, string> = {
   title: "r.title COLLATE NOCASE",
   playback_count: "r.playback_count",
 };
+const SONG_CANDIDATES_CTE = `WITH song_candidates AS (
+  SELECT SUBSTR(r.id, 7) AS track_id, r.artist_id, r.title, r.permalink_url,
+         r.artwork_url, r.release_date, r.playback_count, r.id AS release_id
+  FROM releases r
+  WHERE r.release_type = 'single'
+  UNION ALL
+  SELECT rt.track_id, r.artist_id, rt.title, rt.permalink_url,
+         r.artwork_url, r.release_date, rt.playback_count, r.id AS release_id
+  FROM release_tracks rt
+  JOIN releases r ON r.id = rt.release_id
+), songs AS (
+  SELECT track_id, artist_id, title, permalink_url, artwork_url,
+         release_date, playback_count,
+         ROW_NUMBER() OVER (
+           PARTITION BY track_id
+           ORDER BY CASE WHEN release_id LIKE 'playlist:%' THEN 0 ELSE 1 END,
+                    release_date DESC, release_id
+         ) AS duplicate_rank
+  FROM song_candidates
+)`;
 const MAX_BATCH_PROFILES = 7;
 const SYNC_BATCH_SIZE = 7;
 const MINIMUM_FOLLOWERS = 100;
+const HISTORICAL_SCAN_CRON = "15,45 * * * *";
+const HISTORICAL_SCAN_INTERVAL_DAYS = 30;
 const TELEGRAM_NOTIFICATION_WINDOW_DAYS = 7;
 const ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60;
 const ADMIN_SESSION_COOKIE = "release_tracker_admin";
@@ -247,7 +269,10 @@ async function api(request: Request, env: Env): Promise<Response> {
             422,
           );
         }
-        const releases = await fetchArtistReleases(artist, env, undefined, token);
+        const releases = await fetchArtistReleases(artist, env, undefined, token, {
+          lookbackDays: 28,
+          paginate: false,
+        });
         await saveArtistAndReleases(env.DB, artist, releases);
         results.push({ profile, success: true, artist, releases_found: releases.length });
       } catch (error) {
@@ -331,6 +356,40 @@ async function api(request: Request, env: Env): Promise<Response> {
           : release,
       ),
     });
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/leaderboard") {
+    const year = url.searchParams.get("year");
+    if (
+      year !== null &&
+      (!/^\d{4}$/.test(year) || Number(year) < 1900 || Number(year) > new Date().getUTCFullYear())
+    ) {
+      throw new HttpError("Choose a valid release year.", 400);
+    }
+    const yearFilter = year === null ? "" : "AND s.release_date >= ? AND s.release_date < ?";
+    const query = `${SONG_CANDIDATES_CTE}
+      SELECT s.track_id AS id, s.artist_id, s.title, s.permalink_url, s.artwork_url,
+             s.release_date, s.playback_count, a.name AS artist_name,
+             a.permalink_url AS artist_url
+      FROM songs s JOIN artists a ON a.id = s.artist_id
+      WHERE s.duplicate_rank = 1 ${yearFilter}
+      ORDER BY s.playback_count DESC, s.release_date DESC,
+               a.name COLLATE NOCASE ASC, s.title COLLATE NOCASE ASC
+      LIMIT 30`;
+    const statement = env.DB.prepare(query);
+    const results = year === null
+      ? await statement.all()
+      : await statement
+          .bind(`${year}-01-01`, `${Number(year) + 1}-01-01`)
+          .all();
+    const years = await env.DB.prepare(
+      `${SONG_CANDIDATES_CTE}
+       SELECT DISTINCT SUBSTR(s.release_date, 1, 4) AS year
+       FROM songs s
+       WHERE s.duplicate_rank = 1
+       ORDER BY year DESC`,
+    ).all<{ year: string }>();
+    return json({ year, years: years.results.map((item) => item.year), songs: results.results });
   }
 
   throw new HttpError("API route not found.", 404);
@@ -585,9 +644,6 @@ async function syncArtists(env: Env, after: string): Promise<{
     };
   }
 
-  const cutoffDate = new Date();
-  cutoffDate.setUTCFullYear(cutoffDate.getUTCFullYear() - 1);
-  const cutoff = cutoffDate.toISOString().slice(0, 10);
   const token = await getAccessToken(env);
 
   for (const artist of artists) {
@@ -609,13 +665,13 @@ async function syncArtists(env: Env, after: string): Promise<{
         continue;
       }
 
-      const releases = (await fetchArtistReleases(resolvedArtist, env, undefined, token)).map(
-        (release) => ({ ...release, artist_id: artist.id }),
-      );
+      const releases = (
+        await fetchArtistReleases(resolvedArtist, env, undefined, token, {
+          lookbackDays: 28,
+          paginate: false,
+        })
+      ).map((release) => ({ ...release, artist_id: artist.id }));
       await saveReleases(env.DB, releases, resolvedArtist.username);
-      await env.DB.prepare("DELETE FROM releases WHERE artist_id = ? AND release_date < ?")
-        .bind(artist.id, cutoff)
-        .run();
       console.log(`Synced ${resolvedArtist.username}: ${releases.length} releases`);
       results.push({
         artist_id: resolvedArtist.id,
@@ -659,7 +715,113 @@ async function syncArtists(env: Env, after: string): Promise<{
   };
 }
 
-async function scheduled(env: Env): Promise<void> {
+async function syncHistoricalArtist(env: Env): Promise<void> {
+  const state = await env.DB.prepare(
+    `SELECT key, value FROM sync_state
+     WHERE key IN (
+       'historical_scan_cursor', 'historical_scan_next_at', 'historical_scan_active'
+     )`,
+  ).all<{ key: string; value: string }>();
+  const values = new Map(state.results.map((row) => [row.key, row.value]));
+  const cursor = values.get("historical_scan_cursor") ?? "";
+  const nextAt = values.get("historical_scan_next_at");
+  const active = values.get("historical_scan_active") === "1";
+  const now = new Date();
+  if (!active && nextAt && now < new Date(nextAt)) return;
+
+  const nextCycleAt = active
+    ? nextAt
+    : new Date(now.getTime() + HISTORICAL_SCAN_INTERVAL_DAYS * 86_400_000).toISOString();
+  if (!active) {
+    await env.DB.prepare(
+      `INSERT INTO sync_state (key, value) VALUES ('historical_scan_next_at', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    )
+      .bind(nextCycleAt)
+      .run();
+    await env.DB.prepare(
+      `INSERT INTO sync_state (key, value) VALUES ('historical_scan_active', '1')
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    )
+      .run();
+  }
+
+  const page = await env.DB.prepare(
+    `SELECT id, name, username, permalink_url, avatar_url FROM artists
+     WHERE id > ? ORDER BY id LIMIT 2`,
+  )
+    .bind(cursor)
+    .all<ArtistRow>();
+  const artist = page.results[0];
+  if (!artist) {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO sync_state (key, value) VALUES ('historical_scan_cursor', '')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO sync_state (key, value) VALUES ('historical_scan_active', '0')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      ),
+    ]);
+    console.log("Historical catalog refresh completed.");
+    return;
+  }
+
+  let nextCursor = cursor;
+  try {
+    const token = await getAccessToken(env);
+    const resolvedArtist = await resolveArtist(artist.permalink_url, env, token);
+    if (!hasMoreThanMinimumFollowers(resolvedArtist.followers_count)) {
+      await env.DB.prepare("DELETE FROM releases WHERE artist_id = ?").bind(artist.id).run();
+      console.log(
+        `Skipped historical refresh for ${resolvedArtist.username}: follower count is not above ${MINIMUM_FOLLOWERS}; stored releases removed`,
+      );
+    } else {
+      const releases = (
+        await fetchArtistReleases(resolvedArtist, env, undefined, token, {
+          lookbackDays: null,
+          paginate: true,
+        })
+      ).map((release) => ({ ...release, artist_id: artist.id }));
+      await saveReleases(env.DB, releases);
+      console.log(`Historically refreshed ${resolvedArtist.username}: ${releases.length} releases`);
+    }
+    nextCursor = artist.id;
+  } catch (error) {
+    console.error(`Failed historical refresh for ${artist.username}:`, error);
+    if (error instanceof SoundCloudError && error.status === 429) {
+      return;
+    }
+    nextCursor = artist.id;
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO sync_state (key, value) VALUES ('historical_scan_cursor', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  )
+    .bind(nextCursor)
+    .run();
+  if (page.results.length === 1) {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO sync_state (key, value) VALUES ('historical_scan_cursor', '')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO sync_state (key, value) VALUES ('historical_scan_active', '0')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      ),
+    ]);
+    console.log(`Historical catalog refresh cycle finished; next due ${nextCycleAt ?? "not scheduled"}.`);
+  }
+}
+
+async function scheduled(env: Env, cron?: string): Promise<void> {
+  if (cron === HISTORICAL_SCAN_CRON) {
+    await syncHistoricalArtist(env);
+    return;
+  }
   const state = await env.DB.prepare(
     "SELECT value FROM sync_state WHERE key = 'artist_sync_cursor'",
   ).first<{ value: string }>();
@@ -727,8 +889,8 @@ export default {
     }
     return env.ASSETS.fetch(request);
   },
-  async scheduled(_controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
-    await scheduled(env);
+  async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await scheduled(env, controller.cron);
   },
 };
 

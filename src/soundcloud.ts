@@ -314,13 +314,14 @@ function dateForRelease(
 async function collection<T>(
   url: URL,
   token: string,
-  cutoff: string,
+  cutoff: string | null,
   dated: (item: T) => string | null,
   filterByCutoff = true,
+  maxPages = MAX_PAGES,
 ): Promise<T[]> {
   const items: T[] = [];
   let nextUrl: string | null = url.href;
-  for (let page = 0; nextUrl && page < MAX_PAGES; page++) {
+  for (let page = 0; nextUrl && page < maxPages; page++) {
     const response: Collection<T> = await apiJson<Collection<T>>(nextUrl, token);
     const pageItems = response.collection ?? [];
     items.push(...pageItems);
@@ -328,11 +329,11 @@ async function collection<T>(
     if (nextUrl && new URL(nextUrl).origin !== API_BASE) {
       throw new SoundCloudError("SoundCloud returned an invalid pagination URL.");
     }
-    if (page === MAX_PAGES - 1 && nextUrl) {
-      console.warn(`SoundCloud collection reached the ${MAX_PAGES}-page sync limit.`);
+    if (page === maxPages - 1 && nextUrl && maxPages > 1) {
+      console.warn(`SoundCloud collection reached the ${maxPages}-page sync limit.`);
     }
   }
-  return filterByCutoff
+  return filterByCutoff && cutoff
     ? items.filter((item) => {
         const date = dated(item);
         return date !== null && date >= cutoff;
@@ -340,16 +341,26 @@ async function collection<T>(
     : items;
 }
 
+export interface ReleaseFetchOptions {
+  lookbackDays?: number | null;
+  paginate?: boolean;
+}
+
 export async function fetchArtistReleases(
   artist: SoundCloudUser,
   env: Env,
   now = new Date(),
   token?: string,
+  options: ReleaseFetchOptions = {},
 ): Promise<ReleaseRecord[]> {
   const accessToken = token ?? (await getAccessToken(env));
-  const cutoffDate = new Date(now);
-  cutoffDate.setUTCFullYear(cutoffDate.getUTCFullYear() - 1);
-  const cutoff = cutoffDate.toISOString().slice(0, 10);
+  const lookbackDays = options.lookbackDays === undefined ? 365 : options.lookbackDays;
+  const cutoffDate = lookbackDays === null ? null : new Date(now);
+  if (cutoffDate && lookbackDays !== null) {
+    cutoffDate.setUTCDate(cutoffDate.getUTCDate() - lookbackDays);
+  }
+  const cutoff = cutoffDate?.toISOString().slice(0, 10) ?? null;
+  const maxPages = options.paginate === false ? 1 : MAX_PAGES;
   const userPath = encodeURIComponent(artist.id);
 
   const tracksUrl = new URL(`${API_BASE}/users/${userPath}/tracks`);
@@ -361,10 +372,18 @@ export async function fetchArtistReleases(
   playlistsUrl.searchParams.set("linked_partitioning", "1");
   playlistsUrl.searchParams.set("limit", String(PAGE_LIMIT));
   playlistsUrl.searchParams.set("show_tracks", "true");
+  playlistsUrl.searchParams.set("sort", "created_at_desc");
 
   const [tracks, playlists] = await Promise.all([
-    collection<ApiTrack>(tracksUrl, accessToken, cutoff, dateForRelease),
-    collection<ApiPlaylist>(playlistsUrl, accessToken, cutoff, dateForRelease, false),
+    collection<ApiTrack>(tracksUrl, accessToken, cutoff, dateForRelease, true, maxPages),
+    collection<ApiPlaylist>(
+      playlistsUrl,
+      accessToken,
+      cutoff,
+      dateForRelease,
+      false,
+      maxPages,
+    ),
   ]);
 
   const collections = playlists.flatMap((playlist) => {
@@ -381,7 +400,15 @@ export async function fetchArtistReleases(
   for (const track of tracks) {
     const id = track.urn ?? (track.id ? String(track.id) : null);
     const releaseDate = dateForRelease(track);
-    if (!id || !track.title || !track.permalink_url || !releaseDate || releaseDate < cutoff) continue;
+    if (
+      !id ||
+      !track.title ||
+      !track.permalink_url ||
+      !releaseDate ||
+      (cutoff !== null && releaseDate < cutoff)
+    ) {
+      continue;
+    }
     if (albumTrackIds.has(id)) continue;
     releases.push({
       id: `track:${id}`,
@@ -399,7 +426,7 @@ export async function fetchArtistReleases(
 
   for (const { playlist, collectionType } of collections) {
     const releaseDate = dateForRelease(playlist);
-    if (!releaseDate || releaseDate < cutoff) continue;
+    if (!releaseDate || (cutoff !== null && releaseDate < cutoff)) continue;
 
     const id = playlist.urn ?? (playlist.id ? String(playlist.id) : null);
     if (!id || !playlist.title || !playlist.permalink_url) continue;

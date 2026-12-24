@@ -6,6 +6,117 @@ afterEach(() => {
 });
 
 describe("fetchArtistReleases", () => {
+  it("uses one page and a 28-day cutoff for the recent scan", async () => {
+    const requestedUrls: URL[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      requestedUrls.push(url);
+      if (url.hostname === "secure.soundcloud.com") {
+        return Response.json({ access_token: "test-token" });
+      }
+      if (url.pathname.endsWith("/tracks")) {
+        return Response.json({
+          collection: [
+            {
+              id: 1,
+              title: "Recent",
+              permalink_url: "https://soundcloud.com/artist/recent",
+              created_at: "2026-11-24T00:00:00Z",
+            },
+            {
+              id: 2,
+              title: "Too old",
+              permalink_url: "https://soundcloud.com/artist/too-old",
+              created_at: "2026-11-23T00:00:00Z",
+            },
+          ],
+          next_href: "https://api.soundcloud.com/users/42/tracks?page=2",
+        });
+      }
+      return Response.json({
+        collection: [],
+        next_href: "https://api.soundcloud.com/users/42/playlists?page=2",
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const releases = await fetchArtistReleases(
+      {
+        id: "soundcloud:users:42",
+        name: "Artist",
+        username: "artist",
+        permalink_url: "https://soundcloud.com/artist",
+        avatar_url: null,
+      },
+      {
+        SOUNDCLOUD_CLIENT_ID: "client-id",
+        SOUNDCLOUD_CLIENT_SECRET: "client-secret",
+      },
+      new Date("2026-12-22T00:00:00Z"),
+      undefined,
+      { lookbackDays: 28, paginate: false },
+    );
+
+    expect(releases.map((release) => release.title)).toEqual(["Recent"]);
+    expect(requestedUrls.filter((url) => url.hostname === "api.soundcloud.com")).toHaveLength(2);
+    expect(requestedUrls.filter((url) => url.pathname.endsWith("/tracks"))[0].searchParams.get("limit"))
+      .toBe("200");
+  });
+
+  it("paginates the full catalog without a date cutoff", async () => {
+    const requestedUrls: URL[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      requestedUrls.push(url);
+      if (url.hostname === "secure.soundcloud.com") {
+        return Response.json({ access_token: "test-token" });
+      }
+      if (url.pathname.endsWith("/tracks") && url.searchParams.get("page") === "2") {
+        return Response.json({
+          collection: [{
+            id: 2,
+            title: "Back catalog",
+            permalink_url: "https://soundcloud.com/artist/back-catalog",
+            created_at: "2010-01-01T00:00:00Z",
+          }],
+        });
+      }
+      if (url.pathname.endsWith("/tracks")) {
+        return Response.json({
+          collection: [{
+            id: 1,
+            title: "Recent",
+            permalink_url: "https://soundcloud.com/artist/recent",
+            created_at: "2026-11-24T00:00:00Z",
+          }],
+          next_href: "https://api.soundcloud.com/users/42/tracks?page=2",
+        });
+      }
+      return Response.json({ collection: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const releases = await fetchArtistReleases(
+      {
+        id: "soundcloud:users:42",
+        name: "Artist",
+        username: "artist",
+        permalink_url: "https://soundcloud.com/artist",
+        avatar_url: null,
+      },
+      {
+        SOUNDCLOUD_CLIENT_ID: "client-id",
+        SOUNDCLOUD_CLIENT_SECRET: "client-secret",
+      },
+      new Date("2026-12-22T00:00:00Z"),
+      undefined,
+      { lookbackDays: null, paginate: true },
+    );
+
+    expect(releases.map((release) => release.title)).toContain("Back catalog");
+    expect(requestedUrls.some((url) => url.searchParams.get("page") === "2")).toBe(true);
+  });
+
   it("returns recent singles and expandable album collections with combined plays", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input));

@@ -237,7 +237,7 @@ describe("GET /api/releases", () => {
           }),
         }),
       }),
-    } as Parameters<typeof worker.fetch>[1]["DB"];
+    } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
 
     const response = await worker.fetch(
       new Request("https://tracker.test/api/releases?week=2026-12-21"),
@@ -256,7 +256,175 @@ describe("GET /api/releases", () => {
   });
 });
 
+describe("GET /api/leaderboard", () => {
+  it("returns individual song rows, limits results to 30, and filters by release year", async () => {
+    const queries: Array<{ sql: string; bindings: unknown[] }> = [];
+    const songRows = Array.from({ length: 35 }, (_, index) => ({
+      id: `track-${index}`,
+      artist_id: "artist-1",
+      title: `Song ${index}`,
+      permalink_url: `https://soundcloud.com/artist/song-${index}`,
+      artwork_url: null,
+      release_date: "2024-06-01",
+      playback_count: 1000 - index,
+      artist_name: "Artist",
+      artist_url: "https://soundcloud.com/artist",
+    }));
+    const db = {
+      prepare: (sql: string) => {
+        const statement = {
+          bindings: [] as unknown[],
+          bind(...values: unknown[]) {
+            statement.bindings = values;
+            return statement;
+          },
+          all: async () => {
+            queries.push({ sql, bindings: statement.bindings });
+            if (sql.includes("SELECT DISTINCT")) {
+              return { results: [{ year: "2024" }, { year: "2023" }] };
+            }
+            return { results: sql.includes("LIMIT 30") ? songRows.slice(0, 30) : songRows };
+          },
+        };
+        return statement;
+      },
+    } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
+
+    const response = await worker.fetch(
+      new Request("https://tracker.test/api/leaderboard?year=2024"),
+      { DB: db } as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+    const data = await response.json() as {
+      year: string;
+      years: string[];
+      songs: typeof songRows;
+    };
+
+    expect(response.status).toBe(200);
+    expect(data.year).toBe("2024");
+    expect(data.years).toEqual(["2024", "2023"]);
+    expect(data.songs).toHaveLength(30);
+    expect(data.songs[0].playback_count).toBe(1000);
+    expect(queries[0].bindings).toEqual(["2024-01-01", "2025-01-01"]);
+    expect(queries[0].sql).toContain("rt.playback_count");
+    expect(queries[0].sql).toContain("LIMIT 30");
+    expect(queries[0].sql).not.toContain("SUM(");
+  });
+
+  it("rejects malformed and future years", async () => {
+    for (const year of ["20xx", "2999"]) {
+      const response = await worker.fetch(
+        new Request(`https://tracker.test/api/leaderboard?year=${year}`),
+        {} as Parameters<typeof worker.fetch>[1],
+        {} as Parameters<typeof worker.fetch>[2],
+      );
+      expect(response.status).toBe(400);
+    }
+  });
+});
+
 describe("scheduled artist sync", () => {
+  it("runs a resumable catalog refresh only on its dedicated cron", async () => {
+    const artist = {
+      id: "soundcloud:users:123",
+      name: "artist",
+      username: "artist",
+      permalink_url: "https://soundcloud.com/artist",
+      avatar_url: null,
+      added_at: "2026-01-01",
+    };
+    const state = new Map<string, string>();
+    const requestedUrls: URL[] = [];
+    const db = {
+      prepare: (sql: string) => {
+        const statement = {
+          bindings: [] as unknown[],
+          bind(...values: unknown[]) {
+            statement.bindings = values;
+            return statement;
+          },
+          first: async () => {
+            if (sql.includes("soundcloud_token_cache")) {
+              return { access_token: "test-token", expires_at: Date.now() + 3_600_000 };
+            }
+            return null;
+          },
+          all: async () => {
+            if (sql.includes("FROM sync_state")) {
+              return { results: [...state].map(([key, value]) => ({ key, value })) };
+            }
+            if (sql.includes("FROM artists")) return { results: [artist] };
+            return { results: [] };
+          },
+          run: async () => {
+            if (sql.includes("INSERT INTO sync_state")) {
+              const key = sql.match(/VALUES \('([^']+)'/)?.[1];
+              if (key) {
+                const literalValue = sql.match(/VALUES \('[^']+', '([^']*)'\)/)?.[1];
+                state.set(key, String(statement.bindings[0] ?? literalValue ?? ""));
+              }
+            }
+            return { meta: { changes: 1 } };
+          },
+        };
+        return statement;
+      },
+      batch: async (statements: Array<{ run: () => Promise<unknown> }>) => {
+        await Promise.all(statements.map((statement) => statement.run()));
+        return [];
+      },
+    } as unknown as Parameters<typeof worker.scheduled>[1]["DB"];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      requestedUrls.push(url);
+      if (url.pathname === "/resolve") {
+        expect(init?.redirect).toBe("manual");
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://api.soundcloud.com/users/123" },
+        });
+      }
+      if (url.pathname === "/users/123") {
+        return Response.json({
+          id: 123,
+          username: "artist",
+          permalink_url: artist.permalink_url,
+          followers_count: 101,
+        });
+      }
+      if (url.pathname === "/users/123/tracks" || url.pathname === "/users/123/playlists") {
+        return Response.json({ collection: [] });
+      }
+      throw new Error(`Unexpected SoundCloud request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const env = {
+      DB: db,
+      SOUNDCLOUD_CLIENT_ID: "client-id",
+      SOUNDCLOUD_CLIENT_SECRET: "client-secret",
+    } as Parameters<typeof worker.scheduled>[1];
+    const context = {} as Parameters<typeof worker.scheduled>[2];
+
+    await worker.scheduled(
+      { cron: "15,45 * * * *" } as ScheduledController,
+      env,
+      context,
+    );
+    const historicalRequests = requestedUrls.length;
+    await worker.scheduled(
+      { cron: "15,45 * * * *" } as ScheduledController,
+      env,
+      context,
+    );
+
+    expect(historicalRequests).toBeGreaterThan(0);
+    expect(requestedUrls).toHaveLength(historicalRequests);
+    expect(state.get("historical_scan_active")).toBe("0");
+    expect(state.get("historical_scan_next_at")).toBeDefined();
+  }, 15_000);
+
   it("prunes and skips artists at 100 followers, then resumes above 100", async () => {
     const artistId = "soundcloud:users:123";
     const artist = {
@@ -453,7 +621,7 @@ describe("scheduled artist sync", () => {
               permalink_url: "https://soundcloud.com/artist/old-song",
               description: "A back-catalog track.",
               playback_count: 99,
-              created_at: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString(),
+              created_at: new Date(Date.now() - 20 * 24 * 60 * 60 * 1000).toISOString(),
             },
           ],
         });
