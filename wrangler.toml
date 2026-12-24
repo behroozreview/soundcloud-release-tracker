@@ -17,5 +17,5 @@ migrations_dir = "migrations"
 crons = ["*/6 * * * *"]
 
 [[routes]]
-pattern = "releases.behrooz.review"
+pattern = "radar.behrooz.review"
 custom_domain = true
