@@ -185,6 +185,13 @@ function getWeekStart(value: string | null): string {
   return date.toISOString().slice(0, 10);
 }
 
+async function isLeaderboardReady(env: Env): Promise<boolean> {
+  const state = await env.DB.prepare(
+    "SELECT value FROM sync_state WHERE key = 'historical_scan_completed_at'",
+  ).first<{ value: string }>();
+  return state !== null;
+}
+
 export function parseProfileInputs(value: unknown): string[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_BATCH_PROFILES) {
     throw new HttpError(`Enter between 1 and ${MAX_BATCH_PROFILES} artist profiles per batch.`, 400);
@@ -358,6 +365,10 @@ async function api(request: Request, env: Env): Promise<Response> {
     });
   }
 
+  if (request.method === "GET" && url.pathname === "/api/leaderboard/status") {
+    return json({ ready: await isLeaderboardReady(env) });
+  }
+
   if (request.method === "GET" && url.pathname === "/api/leaderboard") {
     const year = url.searchParams.get("year");
     if (
@@ -365,6 +376,9 @@ async function api(request: Request, env: Env): Promise<Response> {
       (!/^\d{4}$/.test(year) || Number(year) < 1900 || Number(year) > new Date().getUTCFullYear())
     ) {
       throw new HttpError("Choose a valid release year.", 400);
+    }
+    if (!(await isLeaderboardReady(env))) {
+      return json({ error: "Leaderboards will be available after the initial catalog refresh." }, 503);
     }
     const yearFilter = year === null ? "" : "AND s.release_date >= ? AND s.release_date < ?";
     const query = `${SONG_CANDIDATES_CTE}
@@ -393,6 +407,23 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
   throw new HttpError("API route not found.", 404);
+}
+
+async function markHistoricalCatalogComplete(env: Env): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO sync_state (key, value) VALUES ('historical_scan_cursor', '')
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    ),
+    env.DB.prepare(
+      `INSERT INTO sync_state (key, value) VALUES ('historical_scan_active', '0')
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    ),
+    env.DB.prepare(
+      `INSERT INTO sync_state (key, value) VALUES ('historical_scan_completed_at', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    ).bind(new Date().toISOString()),
+  ]);
 }
 
 async function saveArtistAndReleases(
@@ -754,16 +785,7 @@ async function syncHistoricalArtist(env: Env): Promise<void> {
     .all<ArtistRow>();
   const artist = page.results[0];
   if (!artist) {
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO sync_state (key, value) VALUES ('historical_scan_cursor', '')
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      ),
-      env.DB.prepare(
-        `INSERT INTO sync_state (key, value) VALUES ('historical_scan_active', '0')
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      ),
-    ]);
+    await markHistoricalCatalogComplete(env);
     console.log("Historical catalog refresh completed.");
     return;
   }
@@ -803,16 +825,7 @@ async function syncHistoricalArtist(env: Env): Promise<void> {
     .bind(nextCursor)
     .run();
   if (page.results.length === 1) {
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO sync_state (key, value) VALUES ('historical_scan_cursor', '')
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      ),
-      env.DB.prepare(
-        `INSERT INTO sync_state (key, value) VALUES ('historical_scan_active', '0')
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      ),
-    ]);
+    await markHistoricalCatalogComplete(env);
     console.log(`Historical catalog refresh cycle finished; next due ${nextCycleAt ?? "not scheduled"}.`);
   }
 }
@@ -855,6 +868,11 @@ export default {
         return Response.redirect(new URL("/admin/login", request.url), 302);
       }
       return fetchAdminAsset("/admin", request, env);
+    }
+    if (request.method === "GET" && url.pathname === "/leaderboard.html") {
+      if (!(await isLeaderboardReady(env))) {
+        return Response.redirect(new URL("/", request.url), 302);
+      }
     }
     if (url.pathname.startsWith("/api/")) {
       try {

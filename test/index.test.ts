@@ -278,6 +278,7 @@ describe("GET /api/leaderboard", () => {
             statement.bindings = values;
             return statement;
           },
+          first: async () => ({ value: "2026-12-24T00:00:00.000Z" }),
           all: async () => {
             queries.push({ sql, bindings: statement.bindings });
             if (sql.includes("SELECT DISTINCT")) {
@@ -321,6 +322,80 @@ describe("GET /api/leaderboard", () => {
       );
       expect(response.status).toBe(400);
     }
+  });
+});
+
+describe("leaderboard availability", () => {
+  it("hides the navigation until the first historical scan completes", async () => {
+    const db = {
+      prepare: () => ({
+        first: async () => null,
+      }),
+    } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
+    const response = await worker.fetch(
+      new Request("https://tracker.test/api/leaderboard/status"),
+      { DB: db } as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ready: false });
+  });
+
+  it("redirects direct leaderboard page requests until the initial scan completes", async () => {
+    const db = {
+      prepare: () => ({
+        first: async () => null,
+      }),
+    } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
+    const response = await worker.fetch(
+      new Request("https://tracker.test/leaderboard.html?year=2025"),
+      { DB: db } as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("https://tracker.test/");
+  });
+
+  it("serves the leaderboard page after the initial scan completes", async () => {
+    const requestedAssets: string[] = [];
+    const db = {
+      prepare: () => ({
+        first: async () => ({ value: "2026-12-24T00:00:00.000Z" }),
+      }),
+    } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
+    const response = await worker.fetch(
+      new Request("https://tracker.test/leaderboard.html"),
+      {
+        DB: db,
+        ASSETS: {
+          fetch: async (request: Request) => {
+            requestedAssets.push(new URL(request.url).pathname);
+            return new Response("leaderboard page");
+          },
+        },
+      } as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+
+    expect(response.status).toBe(200);
+    expect(requestedAssets).toEqual(["/leaderboard.html"]);
+  });
+
+  it("does not return partial leaderboard data while the initial scan is incomplete", async () => {
+    const db = {
+      prepare: () => ({
+        first: async () => null,
+      }),
+    } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
+    const response = await worker.fetch(
+      new Request("https://tracker.test/api/leaderboard"),
+      { DB: db } as Parameters<typeof worker.fetch>[1],
+      {} as Parameters<typeof worker.fetch>[2],
+    );
+
+    expect(response.status).toBe(503);
   });
 });
 
@@ -423,6 +498,7 @@ describe("scheduled artist sync", () => {
     expect(requestedUrls).toHaveLength(historicalRequests);
     expect(state.get("historical_scan_active")).toBe("0");
     expect(state.get("historical_scan_next_at")).toBeDefined();
+    expect(state.get("historical_scan_completed_at")).toBeDefined();
   }, 15_000);
 
   it("prunes and skips artists at 100 followers, then resumes above 100", async () => {

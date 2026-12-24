@@ -203,6 +203,17 @@ async function refreshDashboard() {
   await Promise.all([loadArtists(), loadReleases()]);
 }
 
+async function loadLeaderboardNavigation() {
+  const navigation = document.querySelector("[data-leaderboard-nav]");
+  if (!navigation) return;
+  try {
+    const status = await api("/api/leaderboard/status");
+    navigation.hidden = !status.ready;
+  } catch (error) {
+    console.error("Could not check leaderboard availability:", error);
+  }
+}
+
 if (artistForm) {
   artistForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -263,6 +274,7 @@ document.querySelector("#order").addEventListener("click", (event) => {
 });
 
 setCurrentWeek();
+loadLeaderboardNavigation();
 refreshDashboard().catch((error) => {
   setMessage(document.querySelector("#release-message"), error.message, true);
 });
