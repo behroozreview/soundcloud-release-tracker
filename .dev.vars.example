@@ -1,3 +1,5 @@
 SOUNDCLOUD_CLIENT_ID=your-soundcloud-client-id
 SOUNDCLOUD_CLIENT_SECRET=your-soundcloud-client-secret
 ADMIN_PASSWORD=replace-with-a-long-random-password
+TELEGRAM_BOT_TOKEN=replace-with-the-bot-token
+TELEGRAM_CHANNEL_ID=@your-channel

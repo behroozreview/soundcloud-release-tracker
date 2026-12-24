@@ -4,6 +4,8 @@ A public dashboard that tracks SoundCloud artists' singles, albums, and EPs from
 
 The public dashboard is read-only and shows the weekly release chart and total number of monitored profiles. Artist management is available at `/admin`, protected by an admin password; changes to artists are also enforced as authenticated API operations. Set the `ADMIN_PASSWORD` Worker secret before using admin login. New profiles are accepted only when SoundCloud reports more than 100 followers; their releases are fetched immediately. Each accepted profile is saved to D1, and batch results report successes and per-profile failures. During every scheduled scan, follower counts are checked again: artists at or below 100 (or without a verifiable count) have their stored releases removed and are skipped. They are automatically scanned for releases again once their count rises above 100. Scheduled syncs are rate-limited and resumable: the Worker processes up to 7 artists every 6 minutes, cycling through the full watchlist.
 
+New releases found during scheduled scans are queued and posted to the configured Telegram channel once per release. Posts contain the artist and release name, SoundCloud URL, and SoundCloud description. Albums, EPs, compilations, and detected mixtapes are posted as one collection link rather than individual track posts. Failed sends remain queued for retry; the Worker sends up to 20 pending posts per scheduled run. Add the bot to the channel with permission to post, then configure `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHANNEL_ID` as Worker secrets. The channel ID may be the channel's `@username` or numeric ID.
+
 ## Why Cloudflare
 
 Cloudflare Workers, D1, and Cron Triggers are a good fit for this small, mostly idle app: the UI and API deploy together, the scheduled collector runs without a separate server, and D1 keeps the release data close to the Worker. D1 is SQLite-compatible and has a free plan. If you later need richer reporting or large-scale analytics, PostgreSQL (for example, Neon or Supabase) would be a sensible alternative.
@@ -30,7 +32,7 @@ Requirements: Node.js 20+ and npm.
    cp .dev.vars.example .dev.vars
    ```
 
-   Edit `.dev.vars` and set the SoundCloud client ID and secret plus a unique, long admin password for local use.
+   Edit `.dev.vars` and set the SoundCloud client ID and secret, a unique long admin password, and the Telegram bot token and channel ID for local use.
 
 3. Apply the schema and run the app:
 
@@ -65,9 +67,12 @@ Run `npm test` and `npm run typecheck` to verify changes.
    npx wrangler secret put SOUNDCLOUD_CLIENT_ID
    npx wrangler secret put SOUNDCLOUD_CLIENT_SECRET
    npx wrangler secret put ADMIN_PASSWORD
+   npx wrangler secret put TELEGRAM_BOT_TOKEN
+   npx wrangler secret put TELEGRAM_CHANNEL_ID
    ```
 
    Choose a unique, long password when Wrangler prompts; do not commit it to the repository.
+   Configure the Telegram bot as a channel administrator with permission to post messages. The bot token and channel ID should also be kept out of source control.
 
 6. Deploy:
 

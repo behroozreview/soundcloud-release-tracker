@@ -287,7 +287,9 @@ describe("scheduled artist sync", () => {
             }
             return null;
           },
-          all: async () => ({ results: [artist] }),
+          all: async () => ({
+            results: sql.includes("FROM release_notifications") ? [] : [artist],
+          }),
           run: async () => {
             if (sql.startsWith("DELETE FROM releases")) deletedReleasesFor.push(bindings);
             return { meta: { changes: 1 } };
@@ -337,6 +339,156 @@ describe("scheduled artist sync", () => {
     expect(requestedPaths.filter((path) => path === "/users/123/playlists")).toHaveLength(1);
     expect(statements.some((sql) => sql.startsWith("INSERT INTO sync_state"))).toBe(true);
   }, 15_000);
+
+  it("queues one Telegram message for a newly discovered collection and does not repeat it", async () => {
+    const artist = {
+      id: "soundcloud:users:123",
+      name: "Artist Name",
+      username: "artist",
+      permalink_url: "https://soundcloud.com/artist",
+      avatar_url: null,
+      added_at: "2026-01-01",
+    };
+    const releaseId = "playlist:soundcloud:playlists:55";
+    const releaseIds = new Set<string>();
+    const notifications = new Map<string, { message: string; sent: boolean }>();
+    let cursor = "";
+    const execute = (sql: string, bindings: unknown[]) => {
+      if (sql.startsWith("INSERT INTO releases")) releaseIds.add(String(bindings[0]));
+      if (sql.startsWith("INSERT OR IGNORE INTO release_notifications")) {
+        const id = String(bindings[0]);
+        if (!notifications.has(id)) {
+          notifications.set(id, { message: String(bindings[1]), sent: false });
+        }
+      }
+      if (sql.startsWith("INSERT INTO sync_state")) cursor = String(bindings[0]);
+      if (sql.startsWith("UPDATE release_notifications")) {
+        const notification = notifications.get(String(bindings[1]));
+        if (notification) notification.sent = true;
+      }
+    };
+    const db = {
+      prepare: (sql: string) => {
+        const statement = {
+          sql,
+          bindings: [] as unknown[],
+          bind(...values: unknown[]) {
+            statement.bindings = values;
+            return statement;
+          },
+          first: async () => {
+            if (sql.includes("artist_sync_cursor")) return { value: cursor };
+            if (sql.includes("COUNT(*)")) return { count: 1 };
+            if (sql.includes("soundcloud_token_cache")) {
+              return { access_token: "test-token", expires_at: Date.now() + 3_600_000 };
+            }
+            return null;
+          },
+          all: async () => {
+            if (sql.includes("FROM artists")) return { results: [artist] };
+            if (sql.includes("FROM releases WHERE id IN")) {
+              return { results: [...releaseIds].map((id) => ({ id })) };
+            }
+            if (sql.includes("FROM release_notifications")) {
+              return {
+                results: [...notifications.entries()]
+                  .filter(([, notification]) => !notification.sent)
+                  .map(([release_id, notification]) => ({
+                    release_id,
+                    message_text: notification.message,
+                  })),
+              };
+            }
+            return { results: [] };
+          },
+          run: async () => {
+            execute(sql, statement.bindings);
+            return { meta: { changes: 1 } };
+          },
+        };
+        return statement;
+      },
+      batch: async (statements: { sql: string; bindings: unknown[] }[]) => {
+        for (const statement of statements) execute(statement.sql, statement.bindings);
+        return [];
+      },
+    } as unknown as Parameters<typeof worker.scheduled>[1]["DB"];
+
+    const telegramMessages: Array<{ chat_id: string; text: string }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.hostname === "api.telegram.org") {
+        telegramMessages.push(JSON.parse(String(init?.body)));
+        return Response.json({ ok: true, result: { message_id: telegramMessages.length } });
+      }
+      if (url.pathname === "/resolve") {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://api.soundcloud.com/users/123" },
+        });
+      }
+      if (url.pathname === "/users/123") {
+        return Response.json({
+          id: 123,
+          username: "artist",
+          permalink_url: artist.permalink_url,
+          followers_count: 101,
+        });
+      }
+      const track = {
+        urn: "soundcloud:tracks:9",
+        title: "First song",
+        permalink_url: "https://soundcloud.com/artist/first-song",
+        description: "Track details from SoundCloud.",
+        playback_count: 17,
+        created_at: "2026-12-23T00:00:00Z",
+      };
+      if (url.pathname === "/users/123/tracks") {
+        return Response.json({ collection: [track] });
+      }
+      if (url.pathname === "/users/123/playlists") {
+        return Response.json({
+          collection: [
+            {
+              urn: "soundcloud:playlists:55",
+              title: "New EP",
+              permalink_url: "https://soundcloud.com/artist/sets/new-ep",
+              description: "EP description from SoundCloud.",
+              playlist_type: "ep",
+              created_at: "2026-12-23T00:00:00Z",
+              track_count: 1,
+              tracks: [track],
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const env = {
+      DB: db,
+      SOUNDCLOUD_CLIENT_ID: "client-id",
+      SOUNDCLOUD_CLIENT_SECRET: "client-secret",
+      TELEGRAM_BOT_TOKEN: "test-bot-token",
+      TELEGRAM_CHANNEL_ID: "@music-channel",
+    } as Parameters<typeof worker.scheduled>[1];
+    const controller = {} as ScheduledController;
+    const context = {} as Parameters<typeof worker.scheduled>[2];
+
+    await worker.scheduled(controller, env, context);
+    await worker.scheduled(controller, env, context);
+
+    expect(releaseIds.has(releaseId)).toBe(true);
+    expect(notifications.size).toBe(1);
+    expect(telegramMessages).toEqual([
+      {
+        chat_id: "@music-channel",
+        text: "artist - New EP\nhttps://soundcloud.com/artist/sets/new-ep\nEP description from SoundCloud.",
+        disable_web_page_preview: false,
+      },
+    ]);
+  }, 20_000);
 });
 
 describe("getWeekStart", () => {

@@ -19,6 +19,7 @@ describe("fetchArtistReleases", () => {
               urn: "soundcloud:tracks:1",
               title: "Standalone",
               permalink_url: "https://soundcloud.com/artist/standalone",
+              description: "A new single.",
               playback_count: 23,
               created_at: "2026-10-03T00:00:00Z",
             },
@@ -49,6 +50,7 @@ describe("fetchArtistReleases", () => {
             release_year: 2026,
             release_month: 11,
             release_day: 1,
+            description: "An EP description.",
             track_count: 2,
             tracks: [
               {
@@ -92,12 +94,14 @@ describe("fetchArtistReleases", () => {
         expect.objectContaining({
           id: "track:soundcloud:tracks:1",
           release_type: "single",
+          description: "A new single.",
           playback_count: 23,
         }),
         expect.objectContaining({
           id: "playlist:soundcloud:playlists:5",
           release_type: "album",
           collection_type: "ep",
+          description: "An EP description.",
           playback_count: 16,
           track_count: 2,
           release_date: "2026-11-01",

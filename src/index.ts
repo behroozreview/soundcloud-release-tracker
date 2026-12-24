@@ -14,6 +14,8 @@ interface Env {
   SOUNDCLOUD_CLIENT_ID: string;
   SOUNDCLOUD_CLIENT_SECRET: string;
   ADMIN_PASSWORD?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHANNEL_ID?: string;
 }
 
 interface ArtistRow {
@@ -33,6 +35,11 @@ interface ReleaseRow extends Omit<ReleaseRecord, "collection_type" | "tracks"> {
 
 interface ReleaseTrackRow extends AlbumTrackRecord {
   release_id: string;
+}
+
+interface PendingReleaseNotification {
+  release_id: string;
+  message_text: string;
 }
 
 interface ArtistSyncResult {
@@ -345,20 +352,39 @@ async function saveArtistAndReleases(
   await saveReleases(db, releases);
 }
 
-async function saveReleases(db: D1Database, releases: ReleaseRecord[]): Promise<void> {
+async function saveReleases(
+  db: D1Database,
+  releases: ReleaseRecord[],
+  notificationArtistName?: string,
+): Promise<void> {
   const syncedAt = new Date().toISOString();
-  for (let start = 0; start < releases.length; start += 100) {
-    const statements = releases.slice(start, start + 100).map((release) =>
-      db
+  const batchSize = notificationArtistName ? 50 : 100;
+  for (let start = 0; start < releases.length; start += batchSize) {
+    const releaseBatch = releases.slice(start, start + batchSize);
+    const existingIds = notificationArtistName
+      ? new Set(
+          (
+            await db
+              .prepare(
+                `SELECT id FROM releases WHERE id IN (${releaseBatch.map(() => "?").join(",")})`,
+              )
+              .bind(...releaseBatch.map((release) => release.id))
+              .all<{ id: string }>()
+          ).results.map((release) => release.id),
+        )
+      : new Set<string>();
+    const statements = releaseBatch.flatMap((release) => {
+      const saveRelease = db
         .prepare(
           `INSERT INTO releases
-           (id, artist_id, release_type, collection_type, title, permalink_url, artwork_url, release_date,
-            playback_count, track_count, last_synced_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (id, artist_id, release_type, collection_type, title, permalink_url, description,
+            artwork_url, release_date, playback_count, track_count, last_synced_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET artist_id = excluded.artist_id,
              release_type = excluded.release_type, title = excluded.title,
              collection_type = excluded.collection_type,
              permalink_url = excluded.permalink_url, artwork_url = excluded.artwork_url,
+             description = excluded.description,
              release_date = excluded.release_date, playback_count = excluded.playback_count,
              track_count = excluded.track_count, last_synced_at = excluded.last_synced_at`,
         )
@@ -369,13 +395,29 @@ async function saveReleases(db: D1Database, releases: ReleaseRecord[]): Promise<
           release.collection_type ?? null,
           release.title,
           release.permalink_url,
+          release.description ?? null,
           release.artwork_url,
           release.release_date,
           release.playback_count,
           release.track_count,
           syncedAt,
-        ),
-    );
+        );
+      const insertStatements = [saveRelease];
+      if (notificationArtistName && !existingIds.has(release.id)) {
+        insertStatements.push(
+          db
+            .prepare(
+              `INSERT OR IGNORE INTO release_notifications (release_id, message_text)
+               VALUES (?, ?)`,
+            )
+            .bind(
+              release.id,
+              formatReleaseNotification(notificationArtistName, release),
+            ),
+        );
+      }
+      return insertStatements;
+    });
     await db.batch(statements);
   }
 
@@ -410,6 +452,70 @@ async function saveReleases(db: D1Database, releases: ReleaseRecord[]): Promise<
     );
     for (let start = 0; start < obsoleteTrackStatements.length; start += 100) {
       await db.batch(obsoleteTrackStatements.slice(start, start + 100));
+    }
+  }
+}
+
+function truncateTelegramText(text: string, maxLength: number): string {
+  const characters = Array.from(text);
+  if (characters.length <= maxLength) return text;
+  return `${characters.slice(0, maxLength - 1).join("")}…`;
+}
+
+function formatReleaseNotification(artistName: string, release: ReleaseRecord): string {
+  const header = `${artistName} - ${release.title}\n${release.permalink_url}\n`;
+  const description = release.description?.trim() ?? "";
+  const headerText = truncateTelegramText(header, 4096);
+  const remainingLength = Math.max(0, 4096 - Array.from(headerText).length);
+  return `${headerText}${truncateTelegramText(description, remainingLength)}`;
+}
+
+async function sendPendingReleaseNotifications(env: Env): Promise<void> {
+  const pending = await env.DB.prepare(
+    `SELECT release_id, message_text FROM release_notifications
+     WHERE sent_at IS NULL ORDER BY created_at, release_id LIMIT 20`,
+  ).all<PendingReleaseNotification>();
+  if (pending.results.length === 0) return;
+
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHANNEL_ID) {
+    console.warn(
+      `${pending.results.length} Telegram release notifications are queued; Telegram is not configured.`,
+    );
+    return;
+  }
+
+  for (const notification of pending.results) {
+    try {
+      const response = await fetch(
+        `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: env.TELEGRAM_CHANNEL_ID,
+            text: notification.message_text,
+            disable_web_page_preview: false,
+          }),
+        },
+      );
+      const result = (await response.json()) as {
+        ok?: boolean;
+        description?: string;
+      };
+      if (!response.ok || result.ok !== true) {
+        console.error(
+          `Telegram notification failed for ${notification.release_id} (${response.status}): ${result.description ?? "Telegram rejected the message."}`,
+        );
+        break;
+      }
+      await env.DB.prepare(
+        "UPDATE release_notifications SET sent_at = ? WHERE release_id = ? AND sent_at IS NULL",
+      )
+        .bind(new Date().toISOString(), notification.release_id)
+        .run();
+    } catch (error) {
+      console.error(`Telegram notification failed for ${notification.release_id}:`, error);
+      break;
     }
   }
 }
@@ -481,7 +587,7 @@ async function syncArtists(env: Env, after: string): Promise<{
       const releases = (await fetchArtistReleases(resolvedArtist, env, undefined, token)).map(
         (release) => ({ ...release, artist_id: artist.id }),
       );
-      await saveReleases(env.DB, releases);
+      await saveReleases(env.DB, releases, resolvedArtist.username);
       await env.DB.prepare("DELETE FROM releases WHERE artist_id = ? AND release_date < ?")
         .bind(artist.id, cutoff)
         .run();
@@ -540,6 +646,7 @@ async function scheduled(env: Env): Promise<void> {
   )
     .bind(nextCursor)
     .run();
+  await sendPendingReleaseNotifications(env);
   console.log(
     `Scheduled sync batch complete: ${result.synced} synced; ${result.releases_found} releases; ${result.failed} failed; more=${result.has_more}`,
   );

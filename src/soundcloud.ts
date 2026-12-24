@@ -24,6 +24,7 @@ export interface ReleaseRecord {
   collection_type?: ReleaseCollectionType;
   title: string;
   permalink_url: string;
+  description?: string | null;
   artwork_url: string | null;
   release_date: string;
   playback_count: number;
@@ -52,6 +53,7 @@ interface ApiTrack extends ReleaseDateFields {
   urn?: string;
   title?: string;
   permalink_url?: string;
+  description?: string | null;
   artwork_url?: string | null;
   playback_count?: number;
 }
@@ -61,6 +63,7 @@ interface ApiPlaylist extends ReleaseDateFields {
   urn?: string;
   title?: string;
   permalink_url?: string;
+  description?: string | null;
   artwork_url?: string | null;
   playlist_type?: string | null;
   set_type?: string | null;
@@ -386,6 +389,7 @@ export async function fetchArtistReleases(
       release_type: "single",
       title: track.title,
       permalink_url: track.permalink_url,
+      description: track.description ?? null,
       artwork_url: track.artwork_url ?? null,
       release_date: releaseDate,
       playback_count: track.playback_count ?? 0,
@@ -407,6 +411,7 @@ export async function fetchArtistReleases(
       collection_type: collectionType,
       title: playlist.title,
       permalink_url: playlist.permalink_url,
+      description: playlist.description ?? null,
       artwork_url: playlist.artwork_url ?? null,
       release_date: releaseDate,
       playback_count: albumTracks.reduce((sum, track) => sum + (track.playback_count ?? 0), 0),
