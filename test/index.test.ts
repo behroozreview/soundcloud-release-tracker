@@ -133,7 +133,8 @@ describe("admin authentication", () => {
 });
 
 describe("POST /api/artists", () => {
-  it("does not fetch releases for a profile with 100 followers", async () => {
+  it("adds a profile with 100 followers but defers fetching its releases", async () => {
+    const executedStatements: string[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input));
       if (url.hostname === "secure.soundcloud.com") {
@@ -152,6 +153,19 @@ describe("POST /api/artists", () => {
     vi.stubGlobal("fetch", fetchMock);
     const password = "a-long-test-admin-password";
     const env = {
+      DB: {
+        prepare: (sql: string) => {
+          const statement = {
+            bind: () => statement,
+            first: async () => null,
+            run: async () => {
+              executedStatements.push(sql);
+              return { meta: { changes: 1 } };
+            },
+          };
+          return statement;
+        },
+      },
       ADMIN_PASSWORD: password,
       SOUNDCLOUD_CLIENT_ID: "client-id",
       SOUNDCLOUD_CLIENT_SECRET: "client-secret",
@@ -185,11 +199,14 @@ describe("POST /api/artists", () => {
     expect(await response.json()).toMatchObject({
       results: [
         {
-          success: false,
-          error: "Only artists with more than 100 followers can be added.",
+          success: true,
+          releases_found: 0,
+          release_sync_deferred: true,
+          artist: { username: "artist", followers_count: 100 },
         },
       ],
     });
+    expect(executedStatements.some((sql) => sql.includes("INSERT INTO artists"))).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

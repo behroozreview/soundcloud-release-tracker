@@ -36,13 +36,13 @@
             </div>
             <span id="artist-count" class="count-badge">0 artists</span>
           </div>
-          <p class="public-notice">Only artists with more than 100 followers are eligible.</p>
+          <p class="public-notice">Profiles can be added at any follower count. Releases are collected once an artist exceeds 100 followers.</p>
           <form id="artist-form" class="inline-form add-form">
             <label class="sr-only" for="profiles">SoundCloud artist profile URLs or IDs, one per line</label>
             <textarea id="profiles" name="profiles" rows="3" placeholder="Paste profile URLs or artist IDs, one per line" required></textarea>
             <button type="submit">Add artists <span aria-hidden="true">+</span></button>
           </form>
-          <p class="form-hint">Add up to 7 profiles at a time. New eligible artists are fetched immediately.</p>
+          <p class="form-hint">Add up to 7 profiles at a time. Eligible artists are fetched immediately; profiles at or below 100 followers wait until they pass the threshold.</p>
           <p id="artist-message" class="message" role="status"></p>
           <p id="admin-message" class="message error" role="status"></p>
           <ul id="artist-results" class="batch-results" aria-live="polite"></ul>

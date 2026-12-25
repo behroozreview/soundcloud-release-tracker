@@ -268,20 +268,21 @@ async function api(request: Request, env: Env): Promise<Response> {
     for (const profile of profiles) {
       try {
         const artist = await resolveArtist(profile, env, token);
-        if (!hasMoreThanMinimumFollowers(artist.followers_count)) {
-          throw new SoundCloudError(
-            artist.followers_count === undefined
-              ? "SoundCloud did not return a follower count, so this profile could not be verified."
-              : `Only artists with more than ${MINIMUM_FOLLOWERS} followers can be added.`,
-            422,
-          );
-        }
-        const releases = await fetchArtistReleases(artist, env, undefined, token, {
-          lookbackDays: 28,
-          paginate: false,
-        });
+        const canSyncReleases = hasMoreThanMinimumFollowers(artist.followers_count);
+        const releases = canSyncReleases
+          ? await fetchArtistReleases(artist, env, undefined, token, {
+              lookbackDays: 28,
+              paginate: false,
+            })
+          : [];
         await saveArtistAndReleases(env.DB, artist, releases);
-        results.push({ profile, success: true, artist, releases_found: releases.length });
+        results.push({
+          profile,
+          success: true,
+          artist,
+          releases_found: releases.length,
+          release_sync_deferred: !canSyncReleases,
+        });
       } catch (error) {
         if (!(error instanceof SoundCloudError)) {
           console.error(`Failed to add SoundCloud profile ${profile}:`, error);

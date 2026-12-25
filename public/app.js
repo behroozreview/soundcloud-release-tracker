@@ -234,9 +234,12 @@ if (artistForm) {
         (total, item) => total + (item.success ? item.releases_found : 0),
         0,
       );
+      const deferredProfiles = result.results.filter(
+        (item) => item.success && item.release_sync_deferred,
+      ).length;
       setMessage(
         message,
-        `Processed ${result.processed} artist${result.processed === 1 ? "" : "s"}; found ${releasesFound} recent releases. ${result.failed} failed.`,
+        `Processed ${result.processed} artist${result.processed === 1 ? "" : "s"}; found ${releasesFound} recent releases. ${deferredProfiles} waiting for more than 100 followers. ${result.failed} failed.`,
         result.failed > 0,
       );
       for (const item of result.results) {
