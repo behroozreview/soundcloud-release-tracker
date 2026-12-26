@@ -42,7 +42,20 @@ describe("discovery AI free-plan safeguard", () => {
     expect(await inspectDiscoveryAi(env)).toEqual({ available: false, reason: expect.stringContaining("HTTP 403") });
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [] })));
     expect(await canUseDiscoveryAi(env)).toBe(false);
-    expect(await inspectDiscoveryAi(env)).toEqual({ available: false, reason: expect.stringContaining("unexpected subscription metadata") });
+    expect(await inspectDiscoveryAi(env)).toEqual({ available: false, reason: expect.stringContaining("did not return pagination metadata") });
+  });
+
+  it("identifies a mismatched page count without revealing billing data", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      success: true,
+      result: [{ rate_plan: { id: "PRIVATE_PLAN_NAME" } }],
+      result_info: { page: 1, per_page: 50, count: 0, total_count: 1 },
+    })));
+    const status = await inspectDiscoveryAi(env);
+    expect(status.available).toBe(false);
+    expect(status.reason).toContain("page count does not match");
+    expect(status.reason).not.toContain("PRIVATE_PLAN_NAME");
+    expect(ai.run).not.toHaveBeenCalled();
   });
 
   it("reports only numeric billing error codes without exposing the response body", async () => {

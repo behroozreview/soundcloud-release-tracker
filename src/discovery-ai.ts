@@ -26,6 +26,7 @@ export interface DiscoveryAiStatus {
 // can use AI. The Free plan itself enforces Cloudflare's account-wide daily quota.
 export async function inspectDiscoveryAi(env: DiscoveryAiEnv): Promise<DiscoveryAiStatus> {
   const unavailable = (reason: string): DiscoveryAiStatus => ({ available: false, reason });
+  const safeNumber = (value: unknown): string => typeof value === "number" && Number.isSafeInteger(value) ? String(value) : "missing";
   if (!env.AI) return unavailable("The Workers AI binding is missing.");
   if (!env.DISCOVERY_BILLING_READ_TOKEN) return unavailable("The billing-read token is not configured.");
   if (env.DISCOVERY_FREE_PLAN_CONFIRMED !== "true") return unavailable("The Workers Free plan has not been confirmed in the app configuration.");
@@ -64,11 +65,15 @@ export async function inspectDiscoveryAi(env: DiscoveryAiEnv): Promise<Discovery
         result_info?: { page?: number; per_page?: number; count?: number; total_count?: number };
       };
       const info = body.result_info;
-      if (body.success !== true || !Array.isArray(body.result) || !info || info.page !== page ||
-          !Number.isInteger(info.per_page) || !info.per_page || info.per_page < 1 ||
-          !Number.isInteger(info.total_count) || info.total_count === undefined || info.total_count < 0 ||
-          info.count !== body.result.length || body.result.length > info.per_page ||
-          (expectedTotal !== undefined && expectedTotal !== info.total_count)) return unavailable("The Cloudflare billing API returned incomplete or unexpected subscription metadata.");
+      if (body.success !== true) return unavailable("The Cloudflare billing API did not report a successful subscription lookup.");
+      if (!Array.isArray(body.result)) return unavailable("The Cloudflare billing API did not return a subscription list.");
+      if (!info) return unavailable("The Cloudflare billing API did not return pagination metadata.");
+      if (info.page !== page) return unavailable(`The Cloudflare billing API returned page ${safeNumber(info.page)} instead of ${page}.`);
+      if (!Number.isInteger(info.per_page) || !info.per_page || info.per_page < 1) return unavailable("The Cloudflare billing API did not report a valid page size.");
+      if (!Number.isInteger(info.total_count) || info.total_count === undefined || info.total_count < 0) return unavailable("The Cloudflare billing API did not report a valid total subscription count.");
+      if (info.count !== body.result.length) return unavailable(`The Cloudflare billing API's page count does not match the returned subscriptions (reported ${safeNumber(info.count)}, received ${body.result.length}).`);
+      if (body.result.length > info.per_page) return unavailable("The Cloudflare billing API returned more subscriptions than the page size.");
+      if (expectedTotal !== undefined && expectedTotal !== info.total_count) return unavailable("The total subscription count changed during verification.");
       expectedTotal = info.total_count;
       const pages = Math.ceil(info.total_count / info.per_page);
       const expectedCount = Math.max(0, Math.min(info.per_page, info.total_count - (page - 1) * info.per_page));
