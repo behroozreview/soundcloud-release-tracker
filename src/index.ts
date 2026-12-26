@@ -782,7 +782,6 @@ async function syncHistoricalArtist(env: Env): Promise<void> {
     return;
   }
 
-  let nextCursor = cursor;
   try {
     const token = await getAccessToken(env);
     const resolvedArtist = await resolveArtist(artist.permalink_url, env, token);
@@ -801,20 +800,16 @@ async function syncHistoricalArtist(env: Env): Promise<void> {
       await saveReleases(env.DB, releases);
       console.log(`Historically refreshed ${resolvedArtist.username}: ${releases.length} releases`);
     }
-    nextCursor = artist.id;
   } catch (error) {
     console.error(`Failed historical refresh for ${artist.username}:`, error);
-    if (error instanceof SoundCloudError && error.status === 429) {
-      return;
-    }
-    nextCursor = artist.id;
+    return;
   }
 
   await env.DB.prepare(
     `INSERT INTO sync_state (key, value) VALUES ('historical_scan_cursor', ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
   )
-    .bind(nextCursor)
+    .bind(artist.id)
     .run();
   if (page.results.length === 1) {
     await markHistoricalCatalogComplete(env);

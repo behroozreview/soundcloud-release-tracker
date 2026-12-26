@@ -418,7 +418,7 @@ describe("leaderboard availability", () => {
 });
 
 describe("scheduled artist sync", () => {
-  it("runs a resumable catalog refresh only on its dedicated cron", async () => {
+  it("retries a failed catalog refresh before marking the scan complete", async () => {
     const artist = {
       id: "soundcloud:users:123",
       name: "artist",
@@ -429,6 +429,7 @@ describe("scheduled artist sync", () => {
     };
     const state = new Map<string, string>();
     const requestedUrls: URL[] = [];
+    let failResolve = true;
     const db = {
       prepare: (sql: string) => {
         const statement = {
@@ -473,6 +474,7 @@ describe("scheduled artist sync", () => {
       requestedUrls.push(url);
       if (url.pathname === "/resolve") {
         expect(init?.redirect).toBe("manual");
+        if (failResolve) return new Response(null, { status: 503 });
         return new Response(null, {
           status: 302,
           headers: { Location: "https://api.soundcloud.com/users/123" },
@@ -500,6 +502,15 @@ describe("scheduled artist sync", () => {
     } as Parameters<typeof worker.scheduled>[1];
     const context = {} as Parameters<typeof worker.scheduled>[2];
 
+    await worker.scheduled(
+      { cron: "15,45 * * * *" } as ScheduledController,
+      env,
+      context,
+    );
+    expect(state.get("historical_scan_active")).toBe("1");
+    expect(state.get("historical_scan_completed_at")).toBeUndefined();
+    expect(state.get("historical_scan_cursor")).toBeUndefined();
+    failResolve = false;
     await worker.scheduled(
       { cron: "15,45 * * * *" } as ScheduledController,
       env,
