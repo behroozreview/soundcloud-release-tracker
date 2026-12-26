@@ -7,6 +7,7 @@ import worker, {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("hasMoreThanMinimumFollowers", () => {
@@ -601,7 +602,7 @@ describe("scheduled artist sync", () => {
     expect(statements.some((sql) => sql.startsWith("INSERT INTO sync_state"))).toBe(true);
   }, 15_000);
 
-  it("queues one Telegram message for a newly discovered collection and does not repeat it", async () => {
+  it("announces previously saved releases when they become eligible and does not repeat them", async () => {
     const artist = {
       id: "soundcloud:users:123",
       name: "Artist Name",
@@ -611,7 +612,9 @@ describe("scheduled artist sync", () => {
       added_at: "2026-01-01",
     };
     const releaseId = "playlist:soundcloud:playlists:55";
-    const releaseIds = new Set<string>();
+    const releaseIds = new Set<string>([releaseId]);
+    const initialTime = Date.now();
+    const tomorrow = new Date(initialTime + 24 * 60 * 60 * 1000).toISOString();
     const notifications = new Map<string, { message: string; sent: boolean }>();
     const notificationQueryBindings: unknown[][] = [];
     let cursor = "";
@@ -711,6 +714,12 @@ describe("scheduled artist sync", () => {
           collection: [
             track,
             {
+              urn: "soundcloud:tracks:11",
+              title: "Future song",
+              permalink_url: "https://soundcloud.com/artist/future-song",
+              created_at: tomorrow,
+            },
+            {
               urn: "soundcloud:tracks:10",
               title: "Old song",
               permalink_url: "https://soundcloud.com/artist/old-song",
@@ -752,22 +761,33 @@ describe("scheduled artist sync", () => {
     const context = {} as Parameters<typeof worker.scheduled>[2];
 
     await worker.scheduled(controller, env, context);
+    expect(telegramMessages).toHaveLength(1);
+    expect(releaseIds.has("track:soundcloud:tracks:11")).toBe(true);
+    vi.setSystemTime(initialTime + 24 * 60 * 60 * 1000);
     await worker.scheduled(controller, env, context);
 
     expect(releaseIds.has(releaseId)).toBe(true);
     expect(releaseIds.has("track:soundcloud:tracks:10")).toBe(true);
-    expect(notifications.size).toBe(1);
+    expect(notifications.size).toBe(2);
     const today = new Date().toISOString().slice(0, 10);
     const cutoff = new Date(`${today}T00:00:00.000Z`);
     cutoff.setUTCDate(cutoff.getUTCDate() - 6);
+    const previousDay = new Date(initialTime).toISOString().slice(0, 10);
+    const previousCutoff = new Date(`${previousDay}T00:00:00.000Z`);
+    previousCutoff.setUTCDate(previousCutoff.getUTCDate() - 6);
     expect(notificationQueryBindings).toEqual([
-      [cutoff.toISOString().slice(0, 10), today],
+      [previousCutoff.toISOString().slice(0, 10), previousDay],
       [cutoff.toISOString().slice(0, 10), today],
     ]);
     expect(telegramMessages).toEqual([
       {
         chat_id: "@music-channel",
         text: "artist - New EP\nhttps://soundcloud.com/artist/sets/new-ep?ref=share",
+        disable_web_page_preview: false,
+      },
+      {
+        chat_id: "@music-channel",
+        text: "artist - Future song\nhttps://soundcloud.com/artist/future-song",
         disable_web_page_preview: false,
       },
     ]);

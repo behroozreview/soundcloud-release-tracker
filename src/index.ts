@@ -455,18 +455,6 @@ async function saveReleases(
   const batchSize = notificationArtistName ? 50 : 100;
   for (let start = 0; start < releases.length; start += batchSize) {
     const releaseBatch = releases.slice(start, start + batchSize);
-    const existingIds = notificationArtistName
-      ? new Set(
-          (
-            await db
-              .prepare(
-                `SELECT id FROM releases WHERE id IN (${releaseBatch.map(() => "?").join(",")})`,
-              )
-              .bind(...releaseBatch.map((release) => release.id))
-              .all<{ id: string }>()
-          ).results.map((release) => release.id),
-        )
-      : new Set<string>();
     const statements = releaseBatch.flatMap((release) => {
       const saveRelease = db
         .prepare(
@@ -499,7 +487,6 @@ async function saveReleases(
       const insertStatements = [saveRelease];
       if (
         notificationArtistName &&
-        !existingIds.has(release.id) &&
         release.release_date >= notificationCutoff &&
         release.release_date <= notificationToday
       ) {
