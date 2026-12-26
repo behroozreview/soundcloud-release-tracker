@@ -1,3 +1,5 @@
+import { cleanSoundCloudUrl } from "./soundcloud-url.js";
+
 const songList = document.querySelector("#leaderboard-songs");
 const yearSelect = document.querySelector("#leaderboard-year");
 const title = document.querySelector("#leaderboard-title");
@@ -58,7 +60,8 @@ function renderSongs(songs) {
 
     const cover = document.createElement("a");
     cover.className = "cover";
-    cover.href = song.permalink_url;
+    const songUrl = cleanSoundCloudUrl(song.permalink_url);
+    cover.href = songUrl;
     cover.target = "_blank";
     cover.rel = "noreferrer";
     if (song.artwork_url) {
@@ -78,7 +81,7 @@ function renderSongs(songs) {
     titleRow.className = "release-title-row";
     const artist = document.createElement("a");
     artist.className = "release-artist";
-    artist.href = song.artist_url;
+    artist.href = cleanSoundCloudUrl(song.artist_url);
     artist.target = "_blank";
     artist.rel = "noreferrer";
     artist.textContent = song.artist_name;
@@ -87,7 +90,7 @@ function renderSongs(songs) {
     separator.textContent = " - ";
     const songTitle = document.createElement("a");
     songTitle.className = "release-title";
-    songTitle.href = song.permalink_url;
+    songTitle.href = songUrl;
     songTitle.target = "_blank";
     songTitle.rel = "noreferrer";
     songTitle.textContent = song.title;
@@ -96,7 +99,13 @@ function renderSongs(songs) {
     const meta = document.createElement("div");
     meta.className = "release-meta";
     meta.textContent = dateFormat.format(new Date(`${song.release_date}T00:00:00.000Z`));
-    detail.append(titleRow, meta);
+    const soundcloudLink = document.createElement("a");
+    soundcloudLink.className = "release-url";
+    soundcloudLink.href = songUrl;
+    soundcloudLink.target = "_blank";
+    soundcloudLink.rel = "noreferrer";
+    soundcloudLink.textContent = songUrl;
+    detail.append(titleRow, meta, soundcloudLink);
 
     const plays = document.createElement("div");
     plays.className = "plays";

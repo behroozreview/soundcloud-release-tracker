@@ -1,3 +1,5 @@
+import { cleanSoundCloudUrl } from "./soundcloud-url.js";
+
 const artistForm = document.querySelector("#artist-form");
 const artistList = document.querySelector("#artist-list");
 const artistCount = document.querySelector("#artist-count");
@@ -52,7 +54,7 @@ async function loadArtists() {
     const item = document.createElement("li");
     item.className = "artist-chip";
     const name = document.createElement("a");
-    name.href = artist.permalink_url;
+    name.href = cleanSoundCloudUrl(artist.permalink_url);
     name.target = "_blank";
     name.rel = "noreferrer";
     name.textContent = artist.username;
@@ -102,7 +104,8 @@ async function loadReleases() {
     card.className = "release-card";
     const cover = document.createElement("a");
     cover.className = "cover";
-    cover.href = release.permalink_url;
+    const releaseUrl = cleanSoundCloudUrl(release.permalink_url);
+    cover.href = releaseUrl;
     cover.target = "_blank";
     cover.rel = "noreferrer";
     if (release.artwork_url) {
@@ -121,7 +124,7 @@ async function loadReleases() {
     titleRow.className = "release-title-row";
     const artist = document.createElement("a");
     artist.className = "release-artist";
-    artist.href = release.artist_url;
+    artist.href = cleanSoundCloudUrl(release.artist_url);
     artist.target = "_blank";
     artist.rel = "noreferrer";
     artist.textContent = release.artist_name;
@@ -130,7 +133,7 @@ async function loadReleases() {
     separator.textContent = " - ";
     const title = document.createElement("a");
     title.className = "release-title";
-    title.href = release.permalink_url;
+    title.href = releaseUrl;
     title.target = "_blank";
     title.rel = "noreferrer";
     title.textContent = release.title;
@@ -156,7 +159,13 @@ async function loadReleases() {
           ? "Mixtape"
           : "Album";
     meta.textContent = `${release.release_type === "album" ? collectionLabel : "Single"} · ${dateFormat.format(new Date(`${release.release_date}T00:00:00.000Z`))}${release.release_type === "album" ? ` · ${release.track_count} tracks` : ""}`;
-    detail.append(titleRow, meta);
+    const soundcloudLink = document.createElement("a");
+    soundcloudLink.className = "release-url";
+    soundcloudLink.href = releaseUrl;
+    soundcloudLink.target = "_blank";
+    soundcloudLink.rel = "noreferrer";
+    soundcloudLink.textContent = releaseUrl;
+    detail.append(titleRow, meta, soundcloudLink);
     const plays = document.createElement("div");
     plays.className = "plays";
     const count = document.createElement("strong");
@@ -174,7 +183,7 @@ async function loadReleases() {
         const row = document.createElement("div");
         row.className = "track-row";
         const trackTitle = document.createElement("a");
-        trackTitle.href = track.permalink_url;
+        trackTitle.href = cleanSoundCloudUrl(track.permalink_url);
         trackTitle.target = "_blank";
         trackTitle.rel = "noreferrer";
         trackTitle.textContent = track.title;
