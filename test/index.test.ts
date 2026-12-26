@@ -431,6 +431,7 @@ describe("scheduled artist sync", () => {
     };
     const state = new Map<string, string>();
     const requestedUrls: URL[] = [];
+    const deletedReleases: unknown[][] = [];
     let failResolve = true;
     const db = {
       prepare: (sql: string) => {
@@ -451,9 +452,15 @@ describe("scheduled artist sync", () => {
               return { results: [...state].map(([key, value]) => ({ key, value })) };
             }
             if (sql.includes("FROM artists")) return { results: [artist] };
+            if (sql.includes("FROM releases")) {
+              return { results: [{ id: "track:removed", last_synced_at: "2026-01-01" }] };
+            }
             return { results: [] };
           },
           run: async () => {
+            if (sql.startsWith("DELETE FROM releases WHERE id = ?")) {
+              deletedReleases.push(statement.bindings);
+            }
             if (sql.includes("INSERT INTO sync_state")) {
               const key = sql.match(/VALUES \('([^']+)'/)?.[1];
               if (key) {
@@ -512,6 +519,7 @@ describe("scheduled artist sync", () => {
     expect(state.get("historical_scan_active")).toBe("1");
     expect(state.get("historical_scan_completed_at")).toBeUndefined();
     expect(state.get("historical_scan_cursor")).toBeUndefined();
+    expect(deletedReleases).toEqual([]);
     failResolve = false;
     await worker.scheduled(
       { cron: "15,45 * * * *" } as ScheduledController,
@@ -530,6 +538,7 @@ describe("scheduled artist sync", () => {
     expect(state.get("historical_scan_active")).toBe("0");
     expect(state.get("historical_scan_next_at")).toBeDefined();
     expect(state.get("historical_scan_completed_at")).toBeDefined();
+    expect(deletedReleases).toEqual([["track:removed", artist.id, "2026-01-01"]]);
   }, 15_000);
 
   it("prunes and skips artists at 100 followers, then resumes above 100", async () => {

@@ -793,13 +793,26 @@ async function syncHistoricalArtist(env: Env): Promise<void> {
         `Skipped historical refresh for ${resolvedArtist.username}: follower count is not above ${MINIMUM_FOLLOWERS}; stored releases removed`,
       );
     } else {
+      const previousReleases = await env.DB.prepare(
+        "SELECT id, last_synced_at FROM releases WHERE artist_id = ?",
+      ).bind(artist.id).all<{ id: string; last_synced_at: string }>();
       const releases = (
         await fetchArtistReleases(resolvedArtist, env, undefined, token, {
           lookbackDays: null,
           paginate: true,
+          requireComplete: true,
         })
       ).map((release) => ({ ...release, artist_id: artist.id }));
       await saveReleases(env.DB, releases);
+      const currentIds = new Set(releases.map((release) => release.id));
+      const obsolete = previousReleases.results.filter((release) => !currentIds.has(release.id));
+      for (let start = 0; start < obsolete.length; start += 100) {
+        await env.DB.batch(obsolete.slice(start, start + 100).map((release) =>
+          env.DB.prepare(
+            "DELETE FROM releases WHERE id = ? AND artist_id = ? AND last_synced_at = ?",
+          ).bind(release.id, artist.id, release.last_synced_at),
+        ));
+      }
       console.log(`Historically refreshed ${resolvedArtist.username}: ${releases.length} releases`);
     }
   } catch (error) {

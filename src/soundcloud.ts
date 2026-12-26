@@ -319,6 +319,7 @@ async function collection<T>(
   dated: (item: T) => string | null,
   filterByCutoff = true,
   maxPages = MAX_PAGES,
+  requireComplete = false,
 ): Promise<T[]> {
   const items: T[] = [];
   let nextUrl: string | null = url.href;
@@ -331,6 +332,9 @@ async function collection<T>(
       throw new SoundCloudError("SoundCloud returned an invalid pagination URL.");
     }
     if (page === maxPages - 1 && nextUrl && maxPages > 1) {
+      if (requireComplete) {
+        throw new SoundCloudError(`SoundCloud collection exceeded the ${maxPages}-page sync limit.`);
+      }
       console.warn(`SoundCloud collection reached the ${maxPages}-page sync limit.`);
     }
   }
@@ -345,6 +349,7 @@ async function collection<T>(
 export interface ReleaseFetchOptions {
   lookbackDays?: number | null;
   paginate?: boolean;
+  requireComplete?: boolean;
 }
 
 export async function fetchArtistReleases(
@@ -376,7 +381,7 @@ export async function fetchArtistReleases(
   playlistsUrl.searchParams.set("sort", "created_at_desc");
 
   const [tracks, playlists] = await Promise.all([
-    collection<ApiTrack>(tracksUrl, accessToken, cutoff, dateForRelease, false, maxPages),
+    collection<ApiTrack>(tracksUrl, accessToken, cutoff, dateForRelease, false, maxPages, options.requireComplete),
     collection<ApiPlaylist>(
       playlistsUrl,
       accessToken,
@@ -384,6 +389,7 @@ export async function fetchArtistReleases(
       dateForRelease,
       false,
       maxPages,
+      options.requireComplete,
     ),
   ]);
 

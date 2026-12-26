@@ -3,9 +3,29 @@ import { fetchArtistReleases } from "../src/soundcloud";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("fetchArtistReleases", () => {
+  it("rejects an incomplete catalog instead of treating the page limit as a full scan", async () => {
+    vi.resetModules();
+    const { fetchArtistReleases: fetchWithFreshRateLimit } = await import("../src/soundcloud");
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      return Response.json(url.pathname.endsWith("/tracks")
+        ? { collection: [], next_href: "https://api.soundcloud.com/users/42/tracks?page=next" }
+        : { collection: [] });
+    }));
+    const result = fetchWithFreshRateLimit(
+      { id: "42", name: "Artist", username: "artist", permalink_url: "https://soundcloud.com/artist", avatar_url: null },
+      { SOUNDCLOUD_CLIENT_ID: "id", SOUNDCLOUD_CLIENT_SECRET: "secret" },
+      new Date(), "token", { lookbackDays: null, paginate: true, requireComplete: true },
+    );
+    const assertion = expect(result).rejects.toThrow("exceeded the 20-page sync limit");
+    await vi.advanceTimersByTimeAsync(60_000);
+    await assertion;
+  });
   it("uses one page and a 28-day cutoff for the recent scan", async () => {
     const requestedUrls: URL[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
