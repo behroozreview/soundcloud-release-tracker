@@ -21,7 +21,7 @@ function showMessage(text, isError = false) {
 async function loadCandidates() {
   const data = await api("/api/admin/discovery");
   assess.hidden = !data.ai_available;
-  status.textContent = `${data.last_run ? `Last discovery scan: ${data.last_run} UTC.` : "Discovery runs daily; you can also start it once per day."} ${data.awaiting_verification} profiles await verification. ${data.ai_available ? "AI assessments are estimates and may be wrong." : "AI review is paused until the free plan can be verified."}`;
+  status.textContent = `${data.last_run ? `Last discovery scan: ${data.last_run} UTC.` : "Discovery runs daily; you can also start it once per day."} ${data.awaiting_verification} profiles await verification. ${data.ai_available ? "AI assessments are estimates and may be wrong." : `AI review is paused. ${data.ai_pause_reason || "The free plan could not be verified."}`}`;
   list.replaceChildren();
   if (!data.candidates.length) {
     const empty = document.createElement("p");

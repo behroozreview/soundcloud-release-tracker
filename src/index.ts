@@ -8,7 +8,7 @@ import {
   type ReleaseRecord,
 } from "./soundcloud";
 import { canonicalProfile, listDiscoveryCandidates, runDiscovery, runDiscoveryValidation, verifyDiscoveryCandidate } from "./discovery";
-import { assessDiscoveryCandidates, canUseDiscoveryAi } from "./discovery-ai";
+import { assessDiscoveryCandidates, canUseDiscoveryAi, inspectDiscoveryAi } from "./discovery-ai";
 
 interface Env {
   DB: D1Database;
@@ -269,8 +269,9 @@ async function api(request: Request, env: Env): Promise<Response> {
       `SELECT COUNT(*) AS count FROM discovery_candidates WHERE status = 'pending' AND criteria_exempt = 0
        AND (eligibility_verified_at IS NULL OR datetime(eligibility_verified_at) < datetime('now', '-7 days'))`,
     ).first<{ count: number }>();
+    const aiStatus = await inspectDiscoveryAi(env);
     return json({ candidates, last_run: last?.value ?? null, awaiting_verification: awaiting?.count ?? 0,
-      ai_available: await canUseDiscoveryAi(env) });
+      ai_available: aiStatus.available, ai_pause_reason: aiStatus.reason });
   }
 
   if (request.method === "POST" && url.pathname === "/api/admin/discovery/scan") {

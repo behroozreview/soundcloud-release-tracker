@@ -17,11 +17,19 @@ interface Candidate {
   sources: string | null;
 }
 
+export interface DiscoveryAiStatus {
+  available: boolean;
+  reason: string | null;
+}
+
 // Only an explicitly confirmed Free account with a successful, complete billing check
 // can use AI. The Free plan itself enforces Cloudflare's account-wide daily quota.
-export async function canUseDiscoveryAi(env: DiscoveryAiEnv): Promise<boolean> {
-  if (!env.AI || !env.DISCOVERY_BILLING_READ_TOKEN || env.DISCOVERY_FREE_PLAN_CONFIRMED !== "true" ||
-      !/^[a-f0-9]{32}$/.test(env.DISCOVERY_CLOUDFLARE_ACCOUNT_ID ?? "")) return false;
+export async function inspectDiscoveryAi(env: DiscoveryAiEnv): Promise<DiscoveryAiStatus> {
+  const unavailable = (reason: string): DiscoveryAiStatus => ({ available: false, reason });
+  if (!env.AI) return unavailable("The Workers AI binding is missing.");
+  if (!env.DISCOVERY_BILLING_READ_TOKEN) return unavailable("The billing-read token is not configured.");
+  if (env.DISCOVERY_FREE_PLAN_CONFIRMED !== "true") return unavailable("The Workers Free plan has not been confirmed in the app configuration.");
+  if (!/^[a-f0-9]{32}$/.test(env.DISCOVERY_CLOUDFLARE_ACCOUNT_ID ?? "")) return unavailable("The Cloudflare account ID is missing or invalid.");
   try {
     let expectedTotal: number | undefined;
     for (let page = 1; page <= 10; page++) {
@@ -31,7 +39,12 @@ export async function canUseDiscoveryAi(env: DiscoveryAiEnv): Promise<boolean> {
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${env.DISCOVERY_BILLING_READ_TOKEN}` },
       });
-      if (!response.ok) return false;
+      if (!response.ok) {
+        const detail = response.status === 401 || response.status === 403
+          ? "Check the token's Billing Read permission and account scope."
+          : "Try again later.";
+        return unavailable(`The Cloudflare billing API returned HTTP ${response.status}. ${detail}`);
+      }
       const body = await response.json() as {
         success?: boolean;
         result?: Array<{ rate_plan?: { id?: string } }>;
@@ -42,22 +55,29 @@ export async function canUseDiscoveryAi(env: DiscoveryAiEnv): Promise<boolean> {
           !Number.isInteger(info.per_page) || !info.per_page || info.per_page < 1 ||
           !Number.isInteger(info.total_count) || info.total_count === undefined || info.total_count < 0 ||
           info.count !== body.result.length || body.result.length > info.per_page ||
-          (expectedTotal !== undefined && expectedTotal !== info.total_count)) return false;
+          (expectedTotal !== undefined && expectedTotal !== info.total_count)) return unavailable("The Cloudflare billing API returned incomplete or unexpected subscription metadata.");
       expectedTotal = info.total_count;
       const pages = Math.ceil(info.total_count / info.per_page);
       const expectedCount = Math.max(0, Math.min(info.per_page, info.total_count - (page - 1) * info.per_page));
-      if (pages > 10 || body.result.length !== expectedCount) return false;
+      if (pages > 10 || body.result.length !== expectedCount) return unavailable("The complete Cloudflare subscription list could not be verified.");
       for (const subscription of body.result) {
         const plan = subscription.rate_plan?.id;
-        if (typeof plan !== "string") return false;
-        if (plan.toUpperCase().includes("WORKERS") && plan.toUpperCase() !== "WORKERS_FREE") return false;
+        if (typeof plan !== "string") return unavailable("A Cloudflare subscription has no identifiable plan.");
+        if (plan.toUpperCase().includes("WORKERS") && plan.toUpperCase() !== "WORKERS_FREE") {
+          const label = /^[A-Za-z0-9_-]{1,80}$/.test(plan) ? ` (${plan})` : "";
+          return unavailable(`A paid or unrecognized Workers subscription was found${label}.`);
+        }
       }
-      if (page >= pages) return true;
+      if (page >= pages) return { available: true, reason: null };
     }
   } catch (error) {
     console.error("Could not verify the Workers Free plan for discovery AI:", error);
   }
-  return false;
+  return unavailable("The Cloudflare billing API could not be reached or verified.");
+}
+
+export async function canUseDiscoveryAi(env: DiscoveryAiEnv): Promise<boolean> {
+  return (await inspectDiscoveryAi(env)).available;
 }
 
 export async function assessDiscoveryCandidates(env: DiscoveryAiEnv): Promise<number> {

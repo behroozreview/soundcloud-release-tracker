@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assessDiscoveryCandidates, canUseDiscoveryAi } from "../src/discovery-ai";
+import { assessDiscoveryCandidates, canUseDiscoveryAi, inspectDiscoveryAi } from "../src/discovery-ai";
 
 const account = "a".repeat(32);
 const ai = { run: vi.fn() } as unknown as Ai;
@@ -20,6 +20,9 @@ afterEach(() => {
 describe("discovery AI free-plan safeguard", () => {
   it("never invokes AI when the billing token is missing", async () => {
     expect(await assessDiscoveryCandidates({ ...env, DISCOVERY_BILLING_READ_TOKEN: undefined })).toBe(0);
+    expect(await inspectDiscoveryAi({ ...env, DISCOVERY_BILLING_READ_TOKEN: undefined })).toEqual({
+      available: false, reason: "The billing-read token is not configured.",
+    });
     expect(ai.run).not.toHaveBeenCalled();
   });
 
@@ -30,13 +33,16 @@ describe("discovery AI free-plan safeguard", () => {
     }));
     expect(await assessDiscoveryCandidates(env)).toBe(0);
     expect(ai.run).not.toHaveBeenCalled();
+    expect((await inspectDiscoveryAi(env)).reason).toContain("paid or unrecognized");
   });
 
   it("fails closed when billing access is denied or malformed", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
     expect(await canUseDiscoveryAi(env)).toBe(false);
+    expect(await inspectDiscoveryAi(env)).toEqual({ available: false, reason: expect.stringContaining("HTTP 403") });
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [] })));
     expect(await canUseDiscoveryAi(env)).toBe(false);
+    expect(await inspectDiscoveryAi(env)).toEqual({ available: false, reason: expect.stringContaining("unexpected subscription metadata") });
   });
 
   it("accepts a complete free-plan subscription response", async () => {
