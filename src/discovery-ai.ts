@@ -66,10 +66,10 @@ export async function assessDiscoveryCandidates(env: DiscoveryAiEnv): Promise<nu
     `SELECT c.id, c.username, c.description,
             (SELECT GROUP_CONCAT(artist_name, ', ') FROM discovery_sources s WHERE s.candidate_id = c.id) AS sources
      FROM discovery_candidates c
-     WHERE c.status = 'pending' AND c.ai_assessment IS NULL AND c.eligible = 1
+     WHERE c.status = 'pending' AND c.ai_assessment IS NULL AND (c.criteria_exempt = 1 OR (c.eligible = 1
        AND c.followers_count >= 1000 AND c.public_track_count >= 20
        AND c.recent_track_date >= date('now', '-1 year') AND c.recent_track_date <= date('now')
-       AND datetime(c.eligibility_verified_at) >= datetime('now', '-7 days')
+       AND datetime(c.eligibility_verified_at) >= datetime('now', '-7 days')))
      ORDER BY (SELECT COUNT(*) FROM discovery_sources s WHERE s.candidate_id = c.id) DESC, c.first_seen_at ASC LIMIT 5`,
   ).all<Candidate>();
   let assessed = 0;

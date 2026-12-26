@@ -266,7 +266,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const last = await env.DB.prepare("SELECT value FROM sync_state WHERE key = 'discovery_last_run'")
       .first<{ value: string }>();
     const awaiting = await env.DB.prepare(
-      `SELECT COUNT(*) AS count FROM discovery_candidates WHERE status = 'pending'
+      `SELECT COUNT(*) AS count FROM discovery_candidates WHERE status = 'pending' AND criteria_exempt = 0
        AND (eligibility_verified_at IS NULL OR datetime(eligibility_verified_at) < datetime('now', '-7 days'))`,
     ).first<{ count: number }>();
     return json({ candidates, last_run: last?.value ?? null, awaiting_verification: awaiting?.count ?? 0,
@@ -288,8 +288,8 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (request.method === "POST" && discoveryAction) {
     const id = decodeURIComponent(discoveryAction[1]);
     const candidate = await env.DB.prepare(
-      "SELECT permalink_url FROM discovery_candidates WHERE id = ? AND status = 'pending'",
-    ).bind(id).first<{ permalink_url: string }>();
+      "SELECT permalink_url, criteria_exempt FROM discovery_candidates WHERE id = ? AND status = 'pending'",
+    ).bind(id).first<{ permalink_url: string; criteria_exempt: number }>();
     if (!candidate) throw new HttpError("Suggestion not found.", 404);
     if (discoveryAction[2] === "dismiss") {
       await env.DB.prepare("UPDATE discovery_candidates SET status = 'dismissed' WHERE id = ?")
@@ -304,9 +304,11 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (tracked.results.some((item) => item.id === artist.id || (profile !== null && canonicalProfile(item.permalink_url) === profile))) {
       throw new HttpError("This profile is already on the watchlist.", 409);
     }
-    const eligibility = await verifyDiscoveryCandidate(env, id, token);
-    if (!eligibility.eligible) {
-      throw new HttpError("This profile no longer meets the discovery criteria.", 422);
+    if (candidate.criteria_exempt !== 1) {
+      const eligibility = await verifyDiscoveryCandidate(env, id, token);
+      if (!eligibility.eligible) {
+        throw new HttpError("This profile no longer meets the discovery criteria.", 422);
+      }
     }
     const releases = hasMoreThanMinimumFollowers(artist.followers_count)
       ? await fetchArtistReleases(artist, env, undefined, token, { lookbackDays: 28, paginate: false })

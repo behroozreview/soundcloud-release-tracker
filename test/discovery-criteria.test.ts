@@ -101,4 +101,40 @@ describe("discovery eligibility", () => {
     expect(executed.some((sql) => sql.includes("SET eligible = ?"))).toBe(true);
     expect(executed.some((sql) => sql.startsWith("INSERT INTO artists"))).toBe(false);
   }, 15_000);
+
+  it("does not run the new criteria check when adding an existing suggestion", async () => {
+    vi.resetModules();
+    const { default: worker } = await import("../src/index");
+    const executed: string[] = [];
+    const db = {
+      prepare: (sql: string) => {
+        const statement = {
+          bind() { return statement; },
+          first: async () => sql.includes("FROM discovery_candidates")
+            ? { permalink_url: "https://soundcloud.com/artist", criteria_exempt: 1 }
+            : sql.includes("soundcloud_token_cache") ? { access_token: "token", expires_at: Date.now() + 3_600_000 } : null,
+          all: async () => ({ results: [] }),
+          run: async () => { executed.push(sql); return { meta: { changes: 1 } }; },
+        };
+        return statement;
+      },
+    } as unknown as D1Database;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/resolve") return new Response(null, { status: 302, headers: { Location: `https://api.soundcloud.com/users/${artistId}` } });
+      return Response.json({ urn: artistId, username: "artist", permalink_url: "https://soundcloud.com/artist", followers_count: 99 });
+    }));
+    const runtimeEnv = { DB: db, ADMIN_PASSWORD: "test", SOUNDCLOUD_CLIENT_ID: "id", SOUNDCLOUD_CLIENT_SECRET: "secret" } as Parameters<typeof worker.fetch>[1];
+    const context = {} as Parameters<typeof worker.fetch>[2];
+    const login = await worker.fetch(new Request("https://tracker.test/api/admin/login", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: "test" }),
+    }), runtimeEnv, context);
+    const cookie = login.headers.get("Set-Cookie")!.split(";")[0];
+    const response = await worker.fetch(new Request(`https://tracker.test/api/admin/discovery/${encodeURIComponent(artistId)}/add`, {
+      method: "POST", headers: { Cookie: cookie },
+    }), runtimeEnv, context);
+    expect(response.status).toBe(200);
+    expect(executed.some((sql) => sql.includes("SET eligibility_attempted_at"))).toBe(false);
+    expect(executed.some((sql) => sql.startsWith("INSERT INTO artists"))).toBe(true);
+  }, 15_000);
 });

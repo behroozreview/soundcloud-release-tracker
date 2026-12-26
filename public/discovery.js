@@ -44,7 +44,10 @@ async function loadCandidates() {
     const details = document.createElement("p");
     details.className = "discovery-details";
     const followers = candidate.followers_count == null ? "Follower count unavailable" : `${Number(candidate.followers_count).toLocaleString()} followers`;
-    details.textContent = `${followers} · 20+ public tracks · Recent release: ${candidate.recent_track_date} · Checked: ${candidate.eligibility_verified_at.slice(0, 10)} UTC · Related to ${candidate.sources.join(", ") || "a tracked artist"}`;
+    const criteria = candidate.criteria_exempt
+      ? "Suggested before current criteria"
+      : `20+ public tracks · Recent release: ${candidate.recent_track_date} · Checked: ${candidate.eligibility_verified_at.slice(0, 10)} UTC`;
+    details.textContent = `${followers} · ${criteria} · Related to ${candidate.sources.join(", ") || "a tracked artist"}`;
     info.append(name, details);
     if (candidate.description) {
       const description = document.createElement("p");
