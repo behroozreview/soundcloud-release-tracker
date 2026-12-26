@@ -45,6 +45,17 @@ describe("discovery AI free-plan safeguard", () => {
     expect(await inspectDiscoveryAi(env)).toEqual({ available: false, reason: expect.stringContaining("unexpected subscription metadata") });
   });
 
+  it("reports only numeric billing error codes without exposing the response body", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ errors: [
+      { code: 1234, message: "read-only-token" }, { code: "read-only-token" },
+    ] }, { status: 400 })));
+    const status = await inspectDiscoveryAi(env);
+    expect(status.available).toBe(false);
+    expect(status.reason).toContain("HTTP 400 (error 1234)");
+    expect(status.reason).not.toContain("read-only-token");
+    expect(ai.run).not.toHaveBeenCalled();
+  });
+
   it("accepts a complete free-plan subscription response", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [{ rate_plan: { id: "WORKERS_FREE" } }], result_info: { page: 1, per_page: 50, count: 1, total_count: 1 } })));
     expect(await canUseDiscoveryAi(env)).toBe(true);

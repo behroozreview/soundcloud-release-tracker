@@ -40,10 +40,23 @@ export async function inspectDiscoveryAi(env: DiscoveryAiEnv): Promise<Discovery
         headers: { Authorization: `Bearer ${env.DISCOVERY_BILLING_READ_TOKEN}` },
       });
       if (!response.ok) {
+        let errorCodes: number[] = [];
+        try {
+          const failure = await response.json() as { errors?: Array<{ code?: unknown }> };
+          if (Array.isArray(failure.errors)) {
+            errorCodes = failure.errors
+              .map((item) => item?.code)
+              .filter((code): code is number => typeof code === "number" && Number.isSafeInteger(code) && code >= 1000 && code <= 999999)
+              .slice(0, 3);
+          }
+        } catch {
+          // A non-JSON error response is still a failed verification.
+        }
         const detail = response.status === 401 || response.status === 403
           ? "Check the token's Billing Read permission and account scope."
           : "Try again later.";
-        return unavailable(`The Cloudflare billing API returned HTTP ${response.status}. ${detail}`);
+        const codes = errorCodes.length ? ` (error ${errorCodes.join(", ")})` : "";
+        return unavailable(`The Cloudflare billing API returned HTTP ${response.status}${codes}. ${detail}`);
       }
       const body = await response.json() as {
         success?: boolean;
