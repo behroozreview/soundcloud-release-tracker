@@ -7,7 +7,7 @@ import {
   type ReleaseCollectionType,
   type ReleaseRecord,
 } from "./soundcloud";
-import { canonicalProfile, listDiscoveryCandidates, runDiscovery } from "./discovery";
+import { canonicalProfile, listDiscoveryCandidates, runDiscovery, runDiscoveryValidation, verifyDiscoveryCandidate } from "./discovery";
 import { assessDiscoveryCandidates, canUseDiscoveryAi } from "./discovery-ai";
 
 interface Env {
@@ -88,6 +88,7 @@ const SYNC_BATCH_SIZE = 7;
 const MINIMUM_FOLLOWERS = 100;
 const HISTORICAL_SCAN_CRON = "15,45 * * * *";
 const DISCOVERY_CRON = "20 3 * * *";
+const DISCOVERY_VALIDATION_CRON = "2-59/6 * * * *";
 const INITIAL_HISTORICAL_CRON = "1-59/6 * * * *";
 const HISTORICAL_SCAN_INTERVAL_DAYS = 30;
 const INITIAL_HISTORICAL_BATCH_SIZE = 5;
@@ -264,7 +265,12 @@ async function api(request: Request, env: Env): Promise<Response> {
     const candidates = await listDiscoveryCandidates(env.DB);
     const last = await env.DB.prepare("SELECT value FROM sync_state WHERE key = 'discovery_last_run'")
       .first<{ value: string }>();
-    return json({ candidates, last_run: last?.value ?? null, ai_available: await canUseDiscoveryAi(env) });
+    const awaiting = await env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM discovery_candidates WHERE status = 'pending'
+       AND (eligibility_verified_at IS NULL OR datetime(eligibility_verified_at) < datetime('now', '-7 days'))`,
+    ).first<{ count: number }>();
+    return json({ candidates, last_run: last?.value ?? null, awaiting_verification: awaiting?.count ?? 0,
+      ai_available: await canUseDiscoveryAi(env) });
   }
 
   if (request.method === "POST" && url.pathname === "/api/admin/discovery/scan") {
@@ -297,6 +303,10 @@ async function api(request: Request, env: Env): Promise<Response> {
     const profile = canonicalProfile(artist.permalink_url);
     if (tracked.results.some((item) => item.id === artist.id || (profile !== null && canonicalProfile(item.permalink_url) === profile))) {
       throw new HttpError("This profile is already on the watchlist.", 409);
+    }
+    const eligibility = await verifyDiscoveryCandidate(env, id, token);
+    if (!eligibility.eligible) {
+      throw new HttpError("This profile no longer meets the discovery criteria.", 422);
     }
     const releases = hasMoreThanMinimumFollowers(artist.followers_count)
       ? await fetchArtistReleases(artist, env, undefined, token, { lookbackDays: 28, paginate: false })
@@ -999,6 +1009,10 @@ async function runHistoricalScan(env: Env, initial: boolean): Promise<void> {
 }
 
 async function scheduled(env: Env, cron?: string): Promise<void> {
+  if (cron === DISCOVERY_VALIDATION_CRON) {
+    await runDiscoveryValidation(env);
+    return;
+  }
   if (cron === DISCOVERY_CRON) {
     const result = await runDiscovery(env);
     console.log(`Artist discovery: ${result.scanned} profiles scanned, ${result.candidates} suggestions found.`);

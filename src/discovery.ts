@@ -1,4 +1,4 @@
-import { fetchRelatedArtists, getAccessToken, SoundCloudError } from "./soundcloud";
+import { fetchDiscoveryEligibility, fetchRelatedArtists, getAccessToken, SoundCloudError, type DiscoveryEligibility } from "./soundcloud";
 import { assessDiscoveryCandidates } from "./discovery-ai";
 
 interface DiscoveryEnv {
@@ -30,11 +30,15 @@ export function canonicalProfile(value: string): string | null {
 export async function listDiscoveryCandidates(db: D1Database): Promise<unknown[]> {
   const rows = await db.prepare(
     `SELECT c.id, c.username, c.permalink_url, c.avatar_url, c.followers_count,
-            c.description, c.sample_title, c.sample_url, c.sample_genre,
+            c.description, c.sample_title, c.sample_url, c.sample_genre, c.public_track_count, c.recent_track_date, c.eligibility_verified_at,
             c.ai_assessment, c.ai_reason, c.first_seen_at, c.last_seen_at,
             COUNT(s.artist_id) AS source_count
      FROM discovery_candidates c LEFT JOIN discovery_sources s ON s.candidate_id = c.id
-     WHERE c.status = 'pending' AND NOT EXISTS (
+     WHERE c.status = 'pending' AND c.eligible = 1 AND c.followers_count >= 1000
+       AND c.public_track_count >= 20 AND c.recent_track_date >= date('now', '-1 year')
+       AND c.recent_track_date <= date('now')
+       AND datetime(c.eligibility_verified_at) >= datetime('now', '-7 days')
+       AND NOT EXISTS (
        SELECT 1 FROM artists a WHERE a.id = c.id OR
          lower(replace(rtrim(CASE WHEN instr(a.permalink_url, '?') > 0
            THEN substr(a.permalink_url, 1, instr(a.permalink_url, '?') - 1)
@@ -132,6 +136,53 @@ export async function runDiscovery(env: DiscoveryEnv): Promise<{ scanned: number
     ).bind(today).run();
     const assessed = await assessDiscoveryCandidates(env);
     return { scanned, candidates: candidates.size, assessed };
+  } finally {
+    await env.DB.prepare("DELETE FROM discovery_lease WHERE id = 1 AND token = ?").bind(token).run();
+  }
+}
+
+export async function verifyDiscoveryCandidate(
+  env: DiscoveryEnv,
+  id: string,
+  token?: string,
+): Promise<DiscoveryEligibility> {
+  await env.DB.prepare(
+    "UPDATE discovery_candidates SET eligibility_attempted_at = ? WHERE id = ? AND status = 'pending'",
+  ).bind(new Date().toISOString(), id).run();
+  const result = await fetchDiscoveryEligibility(id, env, token ?? await getAccessToken(env));
+  await env.DB.prepare(
+    `UPDATE discovery_candidates SET eligible = ?, followers_count = ?, public_track_count = ?,
+       recent_track_date = ?, eligibility_verified_at = ? WHERE id = ? AND status = 'pending'`,
+  ).bind(result.eligible ? 1 : 0, result.followers_count, result.public_track_count,
+    result.recent_track_date, new Date().toISOString(), id).run();
+  return result;
+}
+
+export async function runDiscoveryValidation(env: DiscoveryEnv): Promise<void> {
+  const token = crypto.randomUUID();
+  const now = Date.now();
+  const claim = await env.DB.prepare(
+    `INSERT INTO discovery_lease (id, token, expires_at) VALUES (1, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET token = excluded.token, expires_at = excluded.expires_at
+     WHERE discovery_lease.expires_at < ?`,
+  ).bind(token, now + 16 * 60_000, now).run();
+  if (!claim.meta.changes) return;
+  try {
+    const candidate = await env.DB.prepare(
+      `SELECT id FROM discovery_candidates WHERE status = 'pending'
+       AND (eligibility_verified_at IS NULL OR datetime(eligibility_verified_at) < datetime('now', '-7 days'))
+       AND (eligibility_attempted_at IS NULL OR datetime(eligibility_attempted_at) < datetime('now', '-30 minutes'))
+       ORDER BY CASE WHEN followers_count >= 1000 THEN 0 WHEN followers_count IS NULL THEN 1 ELSE 2 END,
+         eligibility_attempted_at ASC, first_seen_at ASC LIMIT 1`,
+    ).first<{ id: string }>();
+    if (!candidate) return;
+    try {
+      const eligibility = await verifyDiscoveryCandidate(env, candidate.id);
+      console.log(`Discovery criteria checked for ${candidate.id}: eligible=${eligibility.eligible}.`);
+      if (eligibility.eligible) await assessDiscoveryCandidates(env);
+    } catch (error) {
+      console.error(`Discovery criteria check failed for ${candidate.id}:`, error);
+    }
   } finally {
     await env.DB.prepare("DELETE FROM discovery_lease WHERE id = 1 AND token = ?").bind(token).run();
   }

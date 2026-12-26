@@ -45,6 +45,7 @@ interface ApiUser {
 
 interface ReleaseDateFields {
   created_at?: string;
+  release_date?: string | null;
   release_year?: number;
   release_month?: number;
   release_day?: number;
@@ -59,6 +60,7 @@ interface ApiTrack extends ReleaseDateFields {
   artwork_url?: string | null;
   playback_count?: number;
   genre?: string | null;
+  sharing?: string;
 }
 
 interface ApiPlaylist extends ReleaseDateFields {
@@ -270,6 +272,70 @@ export async function fetchDiscoverySampleTrack(
     return null;
   }
   return { title: track.title.slice(0, 300), permalink_url: track.permalink_url, genre: track.genre?.slice(0, 150) ?? null };
+}
+
+export interface DiscoveryEligibility {
+  eligible: boolean;
+  followers_count: number;
+  public_track_count: number;
+  recent_track_date: string | null;
+}
+
+export async function fetchDiscoveryEligibility(
+  artistId: string,
+  env: Env,
+  token: string,
+  now = new Date(),
+): Promise<DiscoveryEligibility> {
+  const artist = await resolveArtist(artistId, env, token);
+  const resolvedId = /^\d+$/.test(artist.id) ? `soundcloud:users:${artist.id}` : artist.id;
+  if (resolvedId !== artistId) {
+    throw new SoundCloudError("SoundCloud returned a different artist profile.", 422);
+  }
+  if (artist.followers_count === undefined) {
+    throw new SoundCloudError("SoundCloud did not provide a follower count.");
+  }
+  const followers = artist.followers_count;
+  if (followers < 1000) {
+    return { eligible: false, followers_count: followers, public_track_count: 0, recent_track_date: null };
+  }
+  const today = now.toISOString().slice(0, 10);
+  const cutoffDate = new Date(`${today}T00:00:00.000Z`);
+  cutoffDate.setUTCFullYear(cutoffDate.getUTCFullYear() - 1);
+  const cutoff = cutoffDate.toISOString().slice(0, 10);
+  const url = new URL(`${API_BASE}/users/${encodeURIComponent(artistId)}/tracks`);
+  url.searchParams.set("limit", String(PAGE_LIMIT));
+  url.searchParams.set("linked_partitioning", "true");
+  url.searchParams.set("sort", "created_at_desc");
+  let nextUrl: string | null = url.href;
+  let tracks = 0;
+  const seen = new Set<string>();
+  let latest: string | null = null;
+  for (let page = 0; nextUrl && page < MAX_PAGES; page++) {
+    const result: Collection<ApiTrack> = await apiJson<Collection<ApiTrack>>(nextUrl, token);
+    if (!Array.isArray(result.collection)) throw new SoundCloudError("SoundCloud returned an invalid track list.");
+    for (const track of result.collection) {
+      const explicitDate = track.release_date ? new Date(track.release_date) : null;
+      const date = explicitDate && !Number.isNaN(explicitDate.getTime())
+        ? explicitDate.toISOString().slice(0, 10)
+        : dateForRelease(track);
+      const rawId = track.urn ?? (track.id === undefined ? track.permalink_url : String(track.id));
+      const id = rawId && /^\d+$/.test(rawId) ? `soundcloud:tracks:${rawId}` : rawId;
+      if (!id || seen.has(id) || track.sharing === "private" || !date || date > today) continue;
+      seen.add(id);
+      tracks++;
+      if (!latest || date > latest) latest = date;
+    }
+    nextUrl = result.next_href ?? null;
+    if (nextUrl && new URL(nextUrl).origin !== API_BASE) {
+      throw new SoundCloudError("SoundCloud returned an invalid pagination URL.");
+    }
+    if (tracks >= 20 && latest !== null && latest >= cutoff) {
+      return { eligible: true, followers_count: followers, public_track_count: tracks, recent_track_date: latest };
+    }
+  }
+  if (nextUrl) throw new SoundCloudError("Discovery verification reached the SoundCloud page limit.");
+  return { eligible: false, followers_count: followers, public_track_count: tracks, recent_track_date: latest };
 }
 
 function validSoundCloudProfileUrl(value: string): URL {

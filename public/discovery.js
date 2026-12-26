@@ -21,7 +21,7 @@ function showMessage(text, isError = false) {
 async function loadCandidates() {
   const data = await api("/api/admin/discovery");
   assess.hidden = !data.ai_available;
-  status.textContent = `${data.last_run ? `Last discovery scan: ${data.last_run} UTC.` : "Discovery runs daily; you can also start it once per day."} ${data.ai_available ? "AI assessments are estimates and may be wrong." : "AI review is paused until the free plan can be verified."}`;
+  status.textContent = `${data.last_run ? `Last discovery scan: ${data.last_run} UTC.` : "Discovery runs daily; you can also start it once per day."} ${data.awaiting_verification} profiles await verification. ${data.ai_available ? "AI assessments are estimates and may be wrong." : "AI review is paused until the free plan can be verified."}`;
   list.replaceChildren();
   if (!data.candidates.length) {
     const empty = document.createElement("p");
@@ -44,7 +44,7 @@ async function loadCandidates() {
     const details = document.createElement("p");
     details.className = "discovery-details";
     const followers = candidate.followers_count == null ? "Follower count unavailable" : `${Number(candidate.followers_count).toLocaleString()} followers`;
-    details.textContent = `${followers} · Related to ${candidate.sources.join(", ") || "a tracked artist"}`;
+    details.textContent = `${followers} · 20+ public tracks · Recent release: ${candidate.recent_track_date} · Checked: ${candidate.eligibility_verified_at.slice(0, 10)} UTC · Related to ${candidate.sources.join(", ") || "a tracked artist"}`;
     info.append(name, details);
     if (candidate.description) {
       const description = document.createElement("p");
@@ -104,7 +104,7 @@ scan.addEventListener("click", async () => {
   showMessage("Finding related artists…");
   try {
     const result = await api("/api/admin/discovery/scan", { method: "POST" });
-    showMessage(result.reason || `Checked ${result.scanned} artists, found ${result.candidates} suggestions, and assessed ${result.assessed ?? 0} with AI.`);
+    showMessage(result.reason || `Checked ${result.scanned} artists and found ${result.candidates} possible matches. They will appear after verification.`);
     await loadCandidates();
   } catch (error) {
     showMessage(error.message, true);

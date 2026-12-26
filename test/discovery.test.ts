@@ -1,16 +1,44 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { runDiscovery } from "../src/discovery";
-import { fetchRelatedArtists, getAccessToken } from "../src/soundcloud";
+import { runDiscovery, runDiscoveryValidation } from "../src/discovery";
+import { fetchDiscoveryEligibility, fetchRelatedArtists, getAccessToken } from "../src/soundcloud";
 
 vi.mock("../src/soundcloud", () => ({
   getAccessToken: vi.fn(),
   fetchRelatedArtists: vi.fn(),
+  fetchDiscoveryEligibility: vi.fn(),
   SoundCloudError: class extends Error { status = 500; },
 }));
 
 beforeEach(() => vi.clearAllMocks());
 
 describe("related artist discovery", () => {
+  it.each([true, false])("validates candidates and releases its lease when verification succeeds=%s", async (succeeds) => {
+    vi.mocked(getAccessToken).mockResolvedValue("token");
+    if (succeeds) {
+      vi.mocked(fetchDiscoveryEligibility).mockResolvedValue({ eligible: true, followers_count: 1000, public_track_count: 20, recent_track_date: "2026-01-01" });
+    } else {
+      vi.mocked(fetchDiscoveryEligibility).mockRejectedValue(new Error("temporary failure"));
+    }
+    const calls: Array<{ sql: string; bindings: unknown[] }> = [];
+    const db = {
+      prepare: (sql: string) => {
+        const statement = {
+          bindings: [] as unknown[],
+          bind(...values: unknown[]) { statement.bindings = values; return statement; },
+          first: async () => ({ id: "soundcloud:users:3" }),
+          run: async () => { calls.push({ sql, bindings: statement.bindings }); return { meta: { changes: 1 } }; },
+        };
+        return statement;
+      },
+    } as unknown as D1Database;
+    await runDiscoveryValidation({ DB: db, SOUNDCLOUD_CLIENT_ID: "id", SOUNDCLOUD_CLIENT_SECRET: "secret" });
+    expect(calls.some((call) => call.sql.includes("SET eligibility_attempted_at"))).toBe(true);
+    const verified = calls.find((call) => call.sql.includes("SET eligible = ?"));
+    if (succeeds) expect(verified?.bindings.slice(0, 4)).toEqual([1, 1000, 20, "2026-01-01"]);
+    else expect(verified).toBeUndefined();
+    expect(calls.some((call) => call.sql.startsWith("DELETE FROM discovery_lease"))).toBe(true);
+  });
+
   it("deduplicates tracked profiles, retains multiple sources, and runs at most once per day", async () => {
     const artists = [
       { id: "soundcloud:users:1", name: "Seed One", permalink_url: "https://soundcloud.com/one" },
