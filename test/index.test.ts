@@ -420,6 +420,54 @@ describe("leaderboard availability", () => {
 });
 
 describe("scheduled artist sync", () => {
+  it("claims a notification before sending so overlapping runs cannot send it twice", async () => {
+    let claim: string | null = null;
+    let sent = false;
+    let started!: () => void;
+    let finish!: () => void;
+    const sendStarted = new Promise<void>((resolve) => { started = resolve; });
+    const sendFinished = new Promise<void>((resolve) => { finish = resolve; });
+    const db = {
+      prepare: (sql: string) => {
+        const statement = {
+          bindings: [] as unknown[],
+          bind(...values: unknown[]) { statement.bindings = values; return statement; },
+          first: async () => sql.includes("COUNT(*)") ? { count: 0 } : null,
+          all: async () => ({ results: sql.includes("FROM release_notifications")
+            ? [{ release_id: "release-1", message_text: "A release" }] : [] }),
+          run: async () => {
+            if (sql.includes("SET claim_token = ?, claimed_at = ?")) {
+              if (claim || sent) return { meta: { changes: 0 } };
+              claim = String(statement.bindings[0]);
+            }
+            if (sql.includes("SET sent_at = ?")) {
+              expect(statement.bindings[2]).toBe(claim);
+              sent = true;
+            }
+            return { meta: { changes: 1 } };
+          },
+        };
+        return statement;
+      },
+    } as unknown as Parameters<typeof worker.scheduled>[1]["DB"];
+    const fetchMock = vi.fn(async () => {
+      started();
+      await sendFinished;
+      return Response.json({ ok: true });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const env = { DB: db, TELEGRAM_BOT_TOKEN: "token", TELEGRAM_CHANNEL_ID: "channel" } as Parameters<typeof worker.scheduled>[1];
+    const controller = {} as ScheduledController;
+    const context = {} as Parameters<typeof worker.scheduled>[2];
+    const first = worker.scheduled(controller, env, context);
+    await sendStarted;
+    await worker.scheduled(controller, env, context);
+    finish();
+    await first;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sent).toBe(true);
+  });
+
   it("retries a failed catalog refresh before marking the scan complete", async () => {
     const artist = {
       id: "soundcloud:users:123",
@@ -649,7 +697,7 @@ describe("scheduled artist sync", () => {
         }
       }
       if (sql.startsWith("INSERT INTO sync_state")) cursor = String(bindings[0]);
-      if (sql.startsWith("UPDATE release_notifications")) {
+      if (sql.startsWith("UPDATE release_notifications SET sent_at")) {
         const notification = notifications.get(String(bindings[1]));
         if (notification) notification.sent = true;
       }
@@ -798,8 +846,8 @@ describe("scheduled artist sync", () => {
     const previousCutoff = new Date(`${previousDay}T00:00:00.000Z`);
     previousCutoff.setUTCDate(previousCutoff.getUTCDate() - 6);
     expect(notificationQueryBindings).toEqual([
-      [previousCutoff.toISOString().slice(0, 10), previousDay],
-      [cutoff.toISOString().slice(0, 10), today],
+      [previousCutoff.toISOString().slice(0, 10), previousDay, expect.any(String)],
+      [cutoff.toISOString().slice(0, 10), today, expect.any(String)],
     ]);
     expect(telegramMessages).toEqual([
       {

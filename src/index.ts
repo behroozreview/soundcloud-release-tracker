@@ -83,6 +83,7 @@ const MINIMUM_FOLLOWERS = 100;
 const HISTORICAL_SCAN_CRON = "15,45 * * * *";
 const HISTORICAL_SCAN_INTERVAL_DAYS = 30;
 const TELEGRAM_NOTIFICATION_WINDOW_DAYS = 7;
+const TELEGRAM_CLAIM_LEASE_MS = 5 * 60 * 1000;
 const ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60;
 const ADMIN_SESSION_COOKIE = "release_tracker_admin";
 
@@ -570,6 +571,7 @@ function notificationDateCutoff(today: string): string {
 async function sendPendingReleaseNotifications(env: Env): Promise<void> {
   const today = new Date().toISOString().slice(0, 10);
   const cutoff = notificationDateCutoff(today);
+  const expiredClaim = new Date(Date.now() - TELEGRAM_CLAIM_LEASE_MS).toISOString();
   await env.DB.prepare(
     `DELETE FROM release_notifications
      WHERE sent_at IS NULL AND (release_date IS NULL OR release_date < ? OR release_date > ?)`,
@@ -580,9 +582,10 @@ async function sendPendingReleaseNotifications(env: Env): Promise<void> {
   const pending = await env.DB.prepare(
     `SELECT release_id, message_text FROM release_notifications
      WHERE sent_at IS NULL AND release_date >= ? AND release_date <= ?
+       AND (claimed_at IS NULL OR claimed_at < ?)
      ORDER BY created_at, release_id LIMIT 20`,
   )
-    .bind(cutoff, today)
+    .bind(cutoff, today, expiredClaim)
     .all<PendingReleaseNotification>();
   if (pending.results.length === 0) return;
 
@@ -594,11 +597,19 @@ async function sendPendingReleaseNotifications(env: Env): Promise<void> {
   }
 
   for (const notification of pending.results) {
+    const claimToken = crypto.randomUUID();
+    const claimed = await env.DB.prepare(
+      `UPDATE release_notifications SET claim_token = ?, claimed_at = ?
+       WHERE release_id = ? AND sent_at IS NULL AND (claimed_at IS NULL OR claimed_at < ?)`,
+    ).bind(claimToken, new Date().toISOString(), notification.release_id, expiredClaim).run();
+    if (!claimed.meta.changes) continue;
+    let telegramAccepted = false;
     try {
       const response = await fetch(
         `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
         {
           method: "POST",
+          signal: AbortSignal.timeout(30_000),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             chat_id: env.TELEGRAM_CHANNEL_ID,
@@ -615,15 +626,23 @@ async function sendPendingReleaseNotifications(env: Env): Promise<void> {
         console.error(
           `Telegram notification failed for ${notification.release_id} (${response.status}): ${result.description ?? "Telegram rejected the message."}`,
         );
-        break;
+        throw new Error("Telegram rejected the message.");
       }
+      telegramAccepted = true;
       await env.DB.prepare(
-        "UPDATE release_notifications SET sent_at = ? WHERE release_id = ? AND sent_at IS NULL",
+        `UPDATE release_notifications SET sent_at = ?, claim_token = NULL, claimed_at = NULL
+         WHERE release_id = ? AND sent_at IS NULL AND claim_token = ?`,
       )
-        .bind(new Date().toISOString(), notification.release_id)
+        .bind(new Date().toISOString(), notification.release_id, claimToken)
         .run();
     } catch (error) {
       console.error(`Telegram notification failed for ${notification.release_id}:`, error);
+      if (!telegramAccepted) {
+        await env.DB.prepare(
+          `UPDATE release_notifications SET claim_token = NULL, claimed_at = NULL
+           WHERE release_id = ? AND sent_at IS NULL AND claim_token = ?`,
+        ).bind(notification.release_id, claimToken).run();
+      }
       break;
     }
   }
