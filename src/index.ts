@@ -58,12 +58,13 @@ const SORT_COLUMNS: Record<string, string> = {
 };
 const SONG_CANDIDATES_CTE = `WITH song_candidates AS (
   SELECT SUBSTR(r.id, 7) AS track_id, r.artist_id, r.title, r.permalink_url,
-         r.artwork_url, r.release_date, r.playback_count, r.id AS release_id
+         r.artwork_url, r.release_date, r.playback_count, r.id AS release_id, 1 AS date_known
   FROM releases r
   WHERE r.release_type = 'single'
   UNION ALL
   SELECT rt.track_id, r.artist_id, rt.title, rt.permalink_url,
-         r.artwork_url, r.release_date, rt.playback_count, r.id AS release_id
+         r.artwork_url, COALESCE(rt.release_date, r.release_date) AS release_date,
+         rt.playback_count, r.id AS release_id, rt.release_date IS NOT NULL AS date_known
   FROM release_tracks rt
   JOIN releases r ON r.id = rt.release_id
 ), songs AS (
@@ -71,8 +72,8 @@ const SONG_CANDIDATES_CTE = `WITH song_candidates AS (
          release_date, playback_count,
          ROW_NUMBER() OVER (
            PARTITION BY track_id
-           ORDER BY CASE WHEN release_id LIKE 'playlist:%' THEN 0 ELSE 1 END,
-                    release_date DESC, release_id
+           ORDER BY date_known DESC, release_date ASC,
+                    CASE WHEN release_id LIKE 'playlist:%' THEN 0 ELSE 1 END, release_id
          ) AS duplicate_rank
   FROM song_candidates
 )`;
@@ -514,8 +515,8 @@ async function saveReleases(
       db
         .prepare(
           `INSERT INTO release_tracks
-           (release_id, track_id, title, permalink_url, playback_count, position)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+           (release_id, track_id, title, permalink_url, playback_count, position, release_date)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           release.id,
@@ -524,6 +525,7 @@ async function saveReleases(
           track.permalink_url,
           track.playback_count,
           track.position,
+          track.release_date ?? null,
         ),
     );
     for (let start = 0; start < trackStatements.length; start += 100) {

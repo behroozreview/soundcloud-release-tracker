@@ -15,6 +15,7 @@ export interface AlbumTrackRecord {
   permalink_url: string;
   playback_count: number;
   position: number;
+  release_date?: string | null;
 }
 
 export interface ReleaseRecord {
@@ -375,7 +376,7 @@ export async function fetchArtistReleases(
   playlistsUrl.searchParams.set("sort", "created_at_desc");
 
   const [tracks, playlists] = await Promise.all([
-    collection<ApiTrack>(tracksUrl, accessToken, cutoff, dateForRelease, true, maxPages),
+    collection<ApiTrack>(tracksUrl, accessToken, cutoff, dateForRelease, false, maxPages),
     collection<ApiPlaylist>(
       playlistsUrl,
       accessToken,
@@ -390,6 +391,12 @@ export async function fetchArtistReleases(
     const collectionType = releaseCollectionType(playlist);
     return collectionType ? [{ playlist, collectionType }] : [];
   });
+  const tracksById = new Map(
+    tracks.flatMap((track) => {
+      const id = track.urn ?? (track.id ? String(track.id) : null);
+      return id ? [[id, track] as const] : [];
+    }),
+  );
   const albumTrackIds = new Set(
     collections.flatMap(({ playlist }) =>
       (playlist.tracks ?? []).map((track) => track.urn ?? (track.id ? String(track.id) : "")),
@@ -452,6 +459,7 @@ export async function fetchArtistReleases(
           permalink_url: track.permalink_url,
           playback_count: track.playback_count ?? 0,
           position,
+          release_date: dateForRelease({ ...tracksById.get(trackId), ...track }),
         }];
       }),
     });

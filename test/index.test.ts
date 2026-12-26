@@ -327,6 +327,8 @@ describe("GET /api/leaderboard", () => {
     expect(data.songs[0].playback_count).toBe(1000);
     expect(queries[0].bindings).toEqual(["2024-01-01", "2025-01-01"]);
     expect(queries[0].sql).toContain("rt.playback_count");
+    expect(queries[0].sql).toContain("COALESCE(rt.release_date, r.release_date)");
+    expect(queries[0].sql).toContain("date_known DESC, release_date ASC");
     expect(queries[0].sql).toContain("LIMIT 30");
     expect(queries[0].sql).not.toContain("SUM(");
   });
