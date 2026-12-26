@@ -1023,12 +1023,12 @@ describe("scheduled artist sync", () => {
     expect(telegramMessages).toEqual([
       {
         chat_id: "@music-channel",
-        text: "artist - New EP\nhttps://soundcloud.com/artist/sets/new-ep?ref=share",
+        text: `artist - New EP\nhttps://soundcloud.com/artist/sets/new-ep?ref=share\n\nRelease date: ${previousDay}\nWeekly chart: https://radar.behrooz.review/`,
         disable_web_page_preview: false,
       },
       {
         chat_id: "@music-channel",
-        text: "artist - Future song\nhttps://soundcloud.com/artist/future-song",
+        text: `artist - Future song\nhttps://soundcloud.com/artist/future-song\n\nRelease date: ${today}\nWeekly chart: https://radar.behrooz.review/`,
         disable_web_page_preview: false,
       },
     ]);

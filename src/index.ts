@@ -629,7 +629,14 @@ function formatReleaseNotification(artistName: string, release: ReleaseRecord): 
     if (!key.toLowerCase().startsWith("utm_")) cleanParams.append(key, value);
   });
   permalink.search = cleanParams.toString();
-  return truncateTelegramText(`${artistName} - ${release.title}\n${permalink.toString()}`, 4096);
+  const footer = `\n\nRelease date: ${release.release_date}\nWeekly chart: https://radar.behrooz.review/`;
+  const link = `\n${permalink.toString()}`;
+  const available = 4096 - Array.from(footer).length;
+  const heading = `${artistName} - ${release.title}`;
+  if (Array.from(link).length >= available) {
+    return `${truncateTelegramText(link, available)}${footer}`;
+  }
+  return `${truncateTelegramText(heading, available - Array.from(link).length)}${link}${footer}`;
 }
 
 function notificationDateCutoff(today: string): string {
