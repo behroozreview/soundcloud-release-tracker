@@ -7,6 +7,18 @@ afterEach(() => {
 });
 
 describe("fetchArtistReleases", () => {
+  it("loads related profiles, normalizes numeric IDs, and ignores malformed results", async () => {
+    vi.resetModules();
+    const { fetchRelatedArtists } = await import("../src/soundcloud");
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ collection: [
+      { id: 123, username: "Candidate", permalink_url: "https://soundcloud.com/candidate", followers_count: 77, description: "Artist" },
+      { id: 456, username: "Missing URL" },
+    ] })));
+    const result = fetchRelatedArtists("soundcloud:users:1", "token");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await result).toEqual([expect.objectContaining({ id: "soundcloud:users:123", username: "Candidate", followers_count: 77, description: "Artist" })]);
+  });
   it("rejects an incomplete catalog instead of treating the page limit as a full scan", async () => {
     vi.resetModules();
     const { fetchArtistReleases: fetchWithFreshRateLimit } = await import("../src/soundcloud");

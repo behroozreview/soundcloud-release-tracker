@@ -280,6 +280,9 @@ document.querySelector("#order").addEventListener("click", (event) => {
 });
 
 setCurrentWeek();
+document.addEventListener("artists:changed", () => {
+  refreshDashboard().catch((error) => setMessage(document.querySelector("#artist-message"), error.message, true));
+});
 loadLeaderboardNavigation();
 refreshDashboard().catch((error) => {
   setMessage(document.querySelector("#release-message"), error.message, true);

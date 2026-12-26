@@ -40,6 +40,7 @@ interface ApiUser {
   permalink_url?: string;
   avatar_url?: string | null;
   followers_count?: number;
+  description?: string | null;
 }
 
 interface ReleaseDateFields {
@@ -57,6 +58,7 @@ interface ApiTrack extends ReleaseDateFields {
   description?: string | null;
   artwork_url?: string | null;
   playback_count?: number;
+  genre?: string | null;
 }
 
 interface ApiPlaylist extends ReleaseDateFields {
@@ -229,6 +231,45 @@ function userFromApi(user: ApiUser): SoundCloudUser {
       ? { followers_count: user.followers_count }
       : {}),
   };
+}
+
+export async function fetchRelatedArtists(
+  artistId: string,
+  token: string,
+): Promise<Array<SoundCloudUser & { description: string | null }>> {
+  const url = new URL(`${API_BASE}/users/${encodeURIComponent(artistId)}/related`);
+  url.searchParams.set("limit", "20");
+  url.searchParams.set("linked_partitioning", "true");
+  const result = await apiJson<Collection<ApiUser>>(url.href, token);
+  return (result.collection ?? []).flatMap((user) => {
+    try {
+      const artist = userFromApi(user);
+      return [{ ...artist, id: /^\d+$/.test(artist.id) ? `soundcloud:users:${artist.id}` : artist.id,
+        description: user.description ?? null }];
+    } catch (error) {
+      if (error instanceof SoundCloudError && error.status === 422) return [];
+      throw error;
+    }
+  });
+}
+
+export async function fetchDiscoverySampleTrack(
+  artistId: string,
+  token: string,
+): Promise<{ title: string; permalink_url: string; genre: string | null } | null> {
+  const url = new URL(`${API_BASE}/users/${encodeURIComponent(artistId)}/tracks`);
+  url.searchParams.set("limit", "1");
+  url.searchParams.set("linked_partitioning", "true");
+  const result = await apiJson<Collection<ApiTrack>>(url.href, token);
+  const track = result.collection?.[0];
+  if (!track?.title || !track.permalink_url) return null;
+  try {
+    const permalink = new URL(track.permalink_url);
+    if (permalink.protocol !== "https:" || !["soundcloud.com", "www.soundcloud.com"].includes(permalink.hostname)) return null;
+  } catch {
+    return null;
+  }
+  return { title: track.title.slice(0, 300), permalink_url: track.permalink_url, genre: track.genre?.slice(0, 150) ?? null };
 }
 
 function validSoundCloudProfileUrl(value: string): URL {

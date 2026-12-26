@@ -7,6 +7,8 @@ import {
   type ReleaseCollectionType,
   type ReleaseRecord,
 } from "./soundcloud";
+import { canonicalProfile, listDiscoveryCandidates, runDiscovery } from "./discovery";
+import { assessDiscoveryCandidates, canUseDiscoveryAi } from "./discovery-ai";
 
 interface Env {
   DB: D1Database;
@@ -16,6 +18,10 @@ interface Env {
   ADMIN_PASSWORD?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHANNEL_ID?: string;
+  AI?: Ai;
+  DISCOVERY_BILLING_READ_TOKEN?: string;
+  DISCOVERY_CLOUDFLARE_ACCOUNT_ID?: string;
+  DISCOVERY_FREE_PLAN_CONFIRMED?: string;
 }
 
 interface ArtistRow {
@@ -81,6 +87,7 @@ const MAX_BATCH_PROFILES = 7;
 const SYNC_BATCH_SIZE = 7;
 const MINIMUM_FOLLOWERS = 100;
 const HISTORICAL_SCAN_CRON = "15,45 * * * *";
+const DISCOVERY_CRON = "20 3 * * *";
 const INITIAL_HISTORICAL_CRON = "1-59/6 * * * *";
 const HISTORICAL_SCAN_INTERVAL_DAYS = 30;
 const INITIAL_HISTORICAL_BATCH_SIZE = 5;
@@ -251,6 +258,52 @@ async function api(request: Request, env: Env): Promise<Response> {
     );
     response.headers.set("Cache-Control", "no-store");
     return response;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/admin/discovery") {
+    const candidates = await listDiscoveryCandidates(env.DB);
+    const last = await env.DB.prepare("SELECT value FROM sync_state WHERE key = 'discovery_last_run'")
+      .first<{ value: string }>();
+    return json({ candidates, last_run: last?.value ?? null, ai_available: await canUseDiscoveryAi(env) });
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/admin/discovery/scan") {
+    return json(await runDiscovery(env));
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/admin/discovery/assess") {
+    if (!(await canUseDiscoveryAi(env))) {
+      return json({ error: "AI review is paused because the Workers Free plan could not be verified." }, 503);
+    }
+    return json({ assessed: await assessDiscoveryCandidates(env) });
+  }
+
+  const discoveryAction = url.pathname.match(/^\/api\/admin\/discovery\/([^/]+)\/(add|dismiss)$/);
+  if (request.method === "POST" && discoveryAction) {
+    const id = decodeURIComponent(discoveryAction[1]);
+    const candidate = await env.DB.prepare(
+      "SELECT permalink_url FROM discovery_candidates WHERE id = ? AND status = 'pending'",
+    ).bind(id).first<{ permalink_url: string }>();
+    if (!candidate) throw new HttpError("Suggestion not found.", 404);
+    if (discoveryAction[2] === "dismiss") {
+      await env.DB.prepare("UPDATE discovery_candidates SET status = 'dismissed' WHERE id = ?")
+        .bind(id).run();
+      return json({ ok: true });
+    }
+    const token = await getAccessToken(env);
+    const artist = await resolveArtist(candidate.permalink_url, env, token);
+    if (artist.id !== id) throw new HttpError("This profile now belongs to a different SoundCloud account. Review it before adding.", 409);
+    const tracked = await env.DB.prepare("SELECT id, permalink_url FROM artists").all<{ id: string; permalink_url: string }>();
+    const profile = canonicalProfile(artist.permalink_url);
+    if (tracked.results.some((item) => item.id === artist.id || (profile !== null && canonicalProfile(item.permalink_url) === profile))) {
+      throw new HttpError("This profile is already on the watchlist.", 409);
+    }
+    const releases = hasMoreThanMinimumFollowers(artist.followers_count)
+      ? await fetchArtistReleases(artist, env, undefined, token, { lookbackDays: 28, paginate: false })
+      : [];
+    await saveArtistAndReleases(env.DB, artist, releases);
+    await env.DB.prepare("UPDATE discovery_candidates SET status = 'added' WHERE id = ?").bind(id).run();
+    return json({ ok: true, releases_found: releases.length, release_sync_deferred: !hasMoreThanMinimumFollowers(artist.followers_count) });
   }
 
   if (request.method === "GET" && url.pathname === "/api/artists") {
@@ -946,6 +999,11 @@ async function runHistoricalScan(env: Env, initial: boolean): Promise<void> {
 }
 
 async function scheduled(env: Env, cron?: string): Promise<void> {
+  if (cron === DISCOVERY_CRON) {
+    const result = await runDiscovery(env);
+    console.log(`Artist discovery: ${result.scanned} profiles scanned, ${result.candidates} suggestions found.`);
+    return;
+  }
   if (cron === INITIAL_HISTORICAL_CRON) {
     await runHistoricalScan(env, true);
     return;
@@ -998,8 +1056,9 @@ export default {
         const isArtistMutation =
           (request.method === "POST" && url.pathname === "/api/artists") ||
           (request.method === "DELETE" && /^\/api\/artists\/[^/]+$/.test(url.pathname));
+        const isDiscoveryRequest = url.pathname === "/api/admin/discovery" || url.pathname.startsWith("/api/admin/discovery/");
         if (
-          isArtistMutation &&
+          (isArtistMutation || isDiscoveryRequest) &&
           !(await hasAdminSession(request, env))
         ) {
           return json({ error: "Admin login required." }, 401);

@@ -77,6 +77,20 @@ h1 em { color: var(--orange); font-weight: 600; }
 .remove-artist { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #9a9890; font-size: 17px; line-height: 1; }
 .remove-artist:hover { background: #f8e9e4; color: #b64435; }
 .artist-empty { padding: 3px 0; color: var(--muted); font-size: 12px; }
+.discovery-panel { margin-top: 20px; }
+.discovery-scan, .discovery-action { padding: 9px 13px; border: 1px solid var(--line); border-radius: 7px; background: #fff; font-size: 11px; font-weight: 600; }
+.discovery-scan:hover, .discovery-action:hover { border-color: var(--orange); color: var(--orange); }
+.discovery-scan:disabled, .discovery-action:disabled { opacity: .5; cursor: wait; }
+.discovery-list { display: grid; margin-top: 15px; }
+.discovery-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 15px 0; border-top: 1px solid var(--line); }
+.discovery-info { min-width: 0; }
+.discovery-name { font-size: 13px; font-weight: 700; text-decoration: none; overflow-wrap: anywhere; }
+.discovery-name:hover { color: var(--orange); }
+.discovery-details { margin: 5px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.discovery-description { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.discovery-actions { display: flex; flex: 0 0 auto; gap: 6px; }
+.discovery-add { border-color: #26261f; background: #26261f; color: white; }
+.discovery-add:hover { background: var(--orange); color: white; }
 .releases-section { padding-top: 48px; }
 .release-heading { align-items: flex-end; margin-bottom: 18px; }
 .release-heading .muted { margin-top: 5px; }
@@ -143,6 +157,8 @@ h1 em { color: var(--orange); font-weight: 600; }
   .panel { padding: 20px 17px; }
   .inline-form { flex-direction: column; }
   .inline-form button { align-self: flex-start; }
+  .discovery-panel .section-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .discovery-item { flex-direction: column; }
   .release-heading { align-items: flex-start; flex-direction: column; }
   .filters { width: 100%; }
   .filters label:first-child { flex: 1; }

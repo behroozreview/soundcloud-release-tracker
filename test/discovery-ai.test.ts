@@ -1,0 +1,74 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { assessDiscoveryCandidates, canUseDiscoveryAi } from "../src/discovery-ai";
+
+const account = "a".repeat(32);
+const ai = { run: vi.fn() } as unknown as Ai;
+const db = { prepare: vi.fn(() => { throw new Error("Database must not be accessed"); }) } as unknown as D1Database;
+const env = {
+  DB: db,
+  AI: ai,
+  DISCOVERY_BILLING_READ_TOKEN: "read-only-token",
+  DISCOVERY_CLOUDFLARE_ACCOUNT_ID: account,
+  DISCOVERY_FREE_PLAN_CONFIRMED: "true",
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe("discovery AI free-plan safeguard", () => {
+  it("never invokes AI when the billing token is missing", async () => {
+    expect(await assessDiscoveryCandidates({ ...env, DISCOVERY_BILLING_READ_TOKEN: undefined })).toBe(0);
+    expect(ai.run).not.toHaveBeenCalled();
+  });
+
+  it("rejects paid Workers subscriptions even on a later page", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const page = new URL(String(input)).searchParams.get("page");
+      return Response.json({ success: true, result: page === "1" ? [{ rate_plan: { id: "OTHER" } }] : [{ rate_plan: { id: "WORKERS_PAID" } }], result_info: { page: Number(page), per_page: 1, count: 1, total_count: 2 } });
+    }));
+    expect(await assessDiscoveryCandidates(env)).toBe(0);
+    expect(ai.run).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when billing access is denied or malformed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
+    expect(await canUseDiscoveryAi(env)).toBe(false);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [] })));
+    expect(await canUseDiscoveryAi(env)).toBe(false);
+  });
+
+  it("accepts a complete free-plan subscription response", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [{ rate_plan: { id: "WORKERS_FREE" } }], result_info: { page: 1, per_page: 50, count: 1, total_count: 1 } })));
+    expect(await canUseDiscoveryAi(env)).toBe(true);
+  });
+
+  it("accepts an explicitly empty subscription list on the confirmed free account", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [], result_info: { page: 1, per_page: 50, count: 0, total_count: 0 } })));
+    expect(await canUseDiscoveryAi(env)).toBe(true);
+  });
+
+  it("caps assessment attempts and retains validated results", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [], result_info: { page: 1, per_page: 50, count: 0, total_count: 0 } })));
+    const saved: unknown[][] = [];
+    let attempts = 0;
+    const realDb = {
+      prepare: (sql: string) => {
+        const statement = {
+          bindings: [] as unknown[],
+          bind(...values: unknown[]) { statement.bindings = values; return statement; },
+          all: async () => ({ results: Array.from({ length: 7 }, (_, index) => ({ id: String(index), username: "artist", description: "Persian rap" })) }),
+          first: async () => ++attempts <= 5 ? { value: String(attempts) } : null,
+          run: async () => { if (sql.startsWith("UPDATE discovery_candidates")) saved.push(statement.bindings); return { meta: { changes: 1 } }; },
+        };
+        return statement;
+      },
+    } as unknown as D1Database;
+    const model = { run: vi.fn(async () => ({ response: JSON.stringify({ assessment: "likely relevant", reason: "The profile mentions Persian rap." }) })) } as unknown as Ai;
+    expect(await assessDiscoveryCandidates({ ...env, DB: realDb, AI: model })).toBe(5);
+    expect(model.run).toHaveBeenCalledTimes(5);
+    expect(saved).toHaveLength(5);
+    expect(saved[0]).toEqual(["likely relevant", "The profile mentions Persian rap.", "0"]);
+  });
+});

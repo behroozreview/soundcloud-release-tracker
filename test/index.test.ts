@@ -19,6 +19,17 @@ describe("hasMoreThanMinimumFollowers", () => {
 });
 
 describe("admin authentication", () => {
+  it.each([
+    ["GET", "/api/admin/discovery"],
+    ["POST", "/api/admin/discovery/scan"],
+    ["POST", "/api/admin/discovery/assess"],
+    ["POST", "/api/admin/discovery/soundcloud%3Ausers%3A123/add"],
+    ["POST", "/api/admin/discovery/soundcloud%3Ausers%3A123/dismiss"],
+  ])("rejects unauthenticated %s %s", async (method, path) => {
+    const response = await worker.fetch(new Request(`https://tracker.test${path}`, { method }),
+      { ADMIN_PASSWORD: "secret" } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    expect(response.status).toBe(401);
+  });
   it("fails closed when the admin password is not configured", async () => {
     const response = await worker.fetch(
       new Request("https://tracker.test/api/admin/login", {

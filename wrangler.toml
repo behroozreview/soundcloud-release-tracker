@@ -2,6 +2,13 @@ name = "soundcloud-release-tracker"
 main = "src/index.ts"
 compatibility_date = "2026-12-22"
 
+[ai]
+binding = "AI"
+
+[vars]
+DISCOVERY_CLOUDFLARE_ACCOUNT_ID = "fe073f1eb812036592783fa5f6cf27be"
+DISCOVERY_FREE_PLAN_CONFIRMED = "true"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
@@ -14,7 +21,7 @@ database_id = "3792d574-ae26-4a0b-a162-7f458ef64512"
 migrations_dir = "migrations"
 
 [triggers]
-crons = ["*/6 * * * *", "1-59/6 * * * *", "15,45 * * * *"]
+crons = ["*/6 * * * *", "1-59/6 * * * *", "15,45 * * * *", "20 3 * * *"]
 
 [[routes]]
 pattern = "radar.behrooz.review"

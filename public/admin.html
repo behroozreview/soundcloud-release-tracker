@@ -52,6 +52,23 @@
           </details>
         </section>
 
+        <section class="panel discovery-panel" aria-labelledby="discovery-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">DISCOVER</p>
+              <h2 id="discovery-title">Suggested artists</h2>
+            </div>
+            <div class="discovery-actions">
+              <button id="discovery-assess" class="discovery-scan" type="button" hidden>Review with AI</button>
+              <button id="discovery-scan" class="discovery-scan" type="button">Find artists</button>
+            </div>
+          </div>
+          <p class="muted">Suggestions come from artists related to your watchlist. Review each profile before adding it.</p>
+          <p id="discovery-status" class="form-hint" role="status"></p>
+          <p id="discovery-message" class="message" role="status"></p>
+          <div id="discovery-list" class="discovery-list" aria-live="polite"></div>
+        </section>
+
         <section class="releases-section">
           <div class="section-heading release-heading">
             <div>
@@ -86,5 +103,6 @@
       </div>
     </main>
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/discovery.js"></script>
   </body>
 </html>
