@@ -81,7 +81,11 @@ const MAX_BATCH_PROFILES = 7;
 const SYNC_BATCH_SIZE = 7;
 const MINIMUM_FOLLOWERS = 100;
 const HISTORICAL_SCAN_CRON = "15,45 * * * *";
+const INITIAL_HISTORICAL_CRON = "1-59/6 * * * *";
 const HISTORICAL_SCAN_INTERVAL_DAYS = 30;
+const INITIAL_HISTORICAL_BATCH_SIZE = 5;
+const HISTORICAL_LEASE_MS = 16 * 60 * 1000;
+const INITIAL_HISTORICAL_TIME_BUDGET_MS = 4 * 60 * 1000;
 const TELEGRAM_NOTIFICATION_WINDOW_DAYS = 7;
 const TELEGRAM_CLAIM_LEASE_MS = 5 * 60 * 1000;
 const ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60;
@@ -759,7 +763,7 @@ async function syncArtists(env: Env, after: string): Promise<{
   };
 }
 
-async function syncHistoricalArtist(env: Env): Promise<void> {
+async function syncHistoricalArtist(env: Env): Promise<"progress" | "complete" | "failed" | "idle"> {
   const state = await env.DB.prepare(
     `SELECT key, value FROM sync_state
      WHERE key IN (
@@ -771,7 +775,7 @@ async function syncHistoricalArtist(env: Env): Promise<void> {
   const nextAt = values.get("historical_scan_next_at");
   const active = values.get("historical_scan_active") === "1";
   const now = new Date();
-  if (!active && nextAt && now < new Date(nextAt)) return;
+  if (!active && nextAt && now < new Date(nextAt)) return "idle";
 
   const nextCycleAt = active
     ? nextAt
@@ -800,7 +804,7 @@ async function syncHistoricalArtist(env: Env): Promise<void> {
   if (!artist) {
     await markHistoricalCatalogComplete(env);
     console.log("Historical catalog refresh completed.");
-    return;
+    return "complete";
   }
 
   try {
@@ -836,7 +840,13 @@ async function syncHistoricalArtist(env: Env): Promise<void> {
     }
   } catch (error) {
     console.error(`Failed historical refresh for ${artist.username}:`, error);
-    return;
+    if (error instanceof SoundCloudError && error.status === 429) {
+      await env.DB.prepare(
+        `INSERT INTO sync_state (key, value) VALUES ('historical_scan_retry_at', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      ).bind(new Date(Date.now() + (error.retryAfterSeconds ?? 60) * 1000).toISOString()).run();
+    }
+    return "failed";
   }
 
   await env.DB.prepare(
@@ -848,12 +858,56 @@ async function syncHistoricalArtist(env: Env): Promise<void> {
   if (page.results.length === 1) {
     await markHistoricalCatalogComplete(env);
     console.log(`Historical catalog refresh cycle finished; next due ${nextCycleAt ?? "not scheduled"}.`);
+    return "complete";
+  }
+  return "progress";
+}
+
+async function runHistoricalScan(env: Env, initial: boolean): Promise<void> {
+  const token = crypto.randomUUID();
+  const now = Date.now();
+  const claim = await env.DB.prepare(
+    `INSERT INTO historical_scan_lease (id, token, expires_at) VALUES (1, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET token = excluded.token, expires_at = excluded.expires_at
+     WHERE historical_scan_lease.expires_at < ?`,
+  ).bind(token, now + HISTORICAL_LEASE_MS, now).run();
+  if (!claim.meta.changes) return;
+  try {
+    const ready = await isLeaderboardReady(env);
+    if (initial === ready) return;
+    if (initial) {
+      const restarted = await env.DB.prepare(
+        "SELECT value FROM sync_state WHERE key = 'historical_initial_fast_started'",
+      ).first<{ value: string }>();
+      if (!restarted) {
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM sync_state WHERE key IN ('historical_scan_cursor', 'historical_scan_active', 'historical_scan_next_at', 'historical_scan_retry_at')"),
+          env.DB.prepare("INSERT INTO sync_state (key, value) VALUES ('historical_initial_fast_started', '1')"),
+        ]);
+      }
+    }
+    const retryAt = await env.DB.prepare(
+      "SELECT value FROM sync_state WHERE key = 'historical_scan_retry_at'",
+    ).first<{ value: string }>();
+    if (retryAt && Date.now() < Date.parse(retryAt.value)) return;
+    const maxArtists = initial ? INITIAL_HISTORICAL_BATCH_SIZE : 1;
+    const deadline = Date.now() + INITIAL_HISTORICAL_TIME_BUDGET_MS;
+    for (let index = 0; index < maxArtists && Date.now() < deadline; index++) {
+      if (await syncHistoricalArtist(env) !== "progress") break;
+    }
+  } finally {
+    await env.DB.prepare("DELETE FROM historical_scan_lease WHERE id = 1 AND token = ?")
+      .bind(token).run();
   }
 }
 
 async function scheduled(env: Env, cron?: string): Promise<void> {
+  if (cron === INITIAL_HISTORICAL_CRON) {
+    await runHistoricalScan(env, true);
+    return;
+  }
   if (cron === HISTORICAL_SCAN_CRON) {
-    await syncHistoricalArtist(env);
+    await runHistoricalScan(env, false);
     return;
   }
   const state = await env.DB.prepare(

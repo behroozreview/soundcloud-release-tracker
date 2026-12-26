@@ -421,6 +421,88 @@ describe("leaderboard availability", () => {
 });
 
 describe("scheduled artist sync", () => {
+  it("restarts the initial catalog scan once, processes five artists per run, and stops when complete", async () => {
+    vi.resetModules();
+    const { default: freshWorker } = await import("../src/index");
+    vi.useFakeTimers();
+    const state = new Map<string, string>([
+      ["historical_scan_cursor", "d"], ["historical_scan_active", "1"],
+      ["historical_scan_next_at", "2099-01-01T00:00:00.000Z"],
+    ]);
+    const artists = "abcdef".split("").map((id) => ({
+      id, name: id, username: id, permalink_url: `https://soundcloud.com/${id}`, avatar_url: null,
+    }));
+    let lease: string | null = null;
+    const resolved: string[] = [];
+    const db = {
+      prepare: (sql: string) => {
+        const statement = {
+          bindings: [] as unknown[],
+          bind(...values: unknown[]) { statement.bindings = values; return statement; },
+          first: async () => {
+            if (sql.includes("COUNT(*)")) return { count: 0 };
+            const key = sql.match(/key = '([^']+)'/)?.[1];
+            return key && state.has(key) ? { value: state.get(key) } : null;
+          },
+          all: async () => {
+            if (sql.includes("FROM sync_state")) return { results: [...state].map(([key, value]) => ({ key, value })) };
+            if (sql.includes("FROM artists") && sql.includes("LIMIT 2")) {
+              return { results: artists.filter((artist) => artist.id > String(statement.bindings[0])).slice(0, 2) };
+            }
+            return { results: [] };
+          },
+          run: async () => {
+            if (sql.startsWith("INSERT INTO historical_scan_lease")) {
+              if (lease) return { meta: { changes: 0 } };
+              lease = String(statement.bindings[0]);
+            } else if (sql.startsWith("DELETE FROM historical_scan_lease")) {
+              if (lease === statement.bindings[0]) lease = null;
+            } else if (sql.startsWith("DELETE FROM sync_state")) {
+              for (const key of ["historical_scan_cursor", "historical_scan_active", "historical_scan_next_at"]) state.delete(key);
+            } else if (sql.includes("INSERT INTO sync_state")) {
+              const key = sql.match(/VALUES \('([^']+)'/)?.[1];
+              const literal = sql.match(/VALUES \('[^']+', '([^']*)'\)/)?.[1];
+              if (key) state.set(key, String(statement.bindings[0] ?? literal ?? ""));
+            }
+            return { meta: { changes: 1 } };
+          },
+        };
+        return statement;
+      },
+      batch: async (statements: Array<{ run: () => Promise<unknown> }>) => {
+        for (const statement of statements) await statement.run();
+        return [];
+      },
+    } as unknown as Parameters<typeof worker.scheduled>[1]["DB"];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.hostname === "secure.soundcloud.com") return Response.json({ access_token: "token" });
+      if (url.pathname === "/resolve") {
+        const id = new URL(url.searchParams.get("url")!).pathname.slice(1);
+        resolved.push(id);
+        return new Response(null, { status: 302, headers: { Location: `https://api.soundcloud.com/users/${id}` } });
+      }
+      return Response.json({ id: 1, username: "artist", permalink_url: "https://soundcloud.com/artist", followers_count: 100 });
+    }));
+    const env = { DB: db, SOUNDCLOUD_CLIENT_ID: "id", SOUNDCLOUD_CLIENT_SECRET: "secret" } as Parameters<typeof worker.scheduled>[1];
+    const controller = { cron: "1-59/6 * * * *" } as ScheduledController;
+    const context = {} as Parameters<typeof worker.scheduled>[2];
+    let run = freshWorker.scheduled(controller, env, context);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await run;
+    expect(resolved).toEqual(["a", "b", "c", "d", "e"]);
+    expect(state.get("historical_scan_cursor")).toBe("e");
+    expect(state.has("historical_scan_completed_at")).toBe(false);
+    run = freshWorker.scheduled(controller, env, context);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await run;
+    expect(resolved).toEqual(["a", "b", "c", "d", "e", "f"]);
+    expect(state.has("historical_scan_completed_at")).toBe(true);
+    await freshWorker.scheduled(controller, env, context);
+    expect(resolved).toHaveLength(6);
+    expect(lease).toBeNull();
+  });
+
   it("claims a notification before sending so overlapping runs cannot send it twice", async () => {
     let claim: string | null = null;
     let sent = false;
@@ -491,6 +573,7 @@ describe("scheduled artist sync", () => {
             return statement;
           },
           first: async () => {
+            if (sql.includes("historical_scan_completed_at")) return { value: "previous-cycle" };
             if (sql.includes("soundcloud_token_cache")) {
               return { access_token: "test-token", expires_at: Date.now() + 3_600_000 };
             }
