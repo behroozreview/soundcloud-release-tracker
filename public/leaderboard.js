@@ -99,13 +99,7 @@ function renderSongs(songs) {
     const meta = document.createElement("div");
     meta.className = "release-meta";
     meta.textContent = dateFormat.format(new Date(`${song.release_date}T00:00:00.000Z`));
-    const soundcloudLink = document.createElement("a");
-    soundcloudLink.className = "release-url";
-    soundcloudLink.href = songUrl;
-    soundcloudLink.target = "_blank";
-    soundcloudLink.rel = "noreferrer";
-    soundcloudLink.textContent = songUrl;
-    detail.append(titleRow, meta, soundcloudLink);
+    detail.append(titleRow, meta);
 
     const plays = document.createElement("div");
     plays.className = "plays";

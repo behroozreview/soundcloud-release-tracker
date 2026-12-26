@@ -159,13 +159,7 @@ async function loadReleases() {
           ? "Mixtape"
           : "Album";
     meta.textContent = `${release.release_type === "album" ? collectionLabel : "Single"} · ${dateFormat.format(new Date(`${release.release_date}T00:00:00.000Z`))}${release.release_type === "album" ? ` · ${release.track_count} tracks` : ""}`;
-    const soundcloudLink = document.createElement("a");
-    soundcloudLink.className = "release-url";
-    soundcloudLink.href = releaseUrl;
-    soundcloudLink.target = "_blank";
-    soundcloudLink.rel = "noreferrer";
-    soundcloudLink.textContent = releaseUrl;
-    detail.append(titleRow, meta, soundcloudLink);
+    detail.append(titleRow, meta);
     const plays = document.createElement("div");
     plays.className = "plays";
     const count = document.createElement("strong");
