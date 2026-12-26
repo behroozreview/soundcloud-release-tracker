@@ -421,6 +421,82 @@ describe("leaderboard availability", () => {
 });
 
 describe("scheduled artist sync", () => {
+  it.each([
+    ["recent", "profile404", true],
+    ["historical", "profile404", true],
+    ["recent", "profile503", false],
+    ["historical", "profile503", false],
+    ["recent", "tracks404", false],
+    ["historical", "tracks404", false],
+    ["recent", "renamed", false],
+    ["historical", "renamed", false],
+  ])("%s scan handles %s without deleting unrelated profiles", async (scan, scenario, shouldDelete) => {
+    vi.resetModules();
+    const { default: freshWorker } = await import("../src/index");
+    vi.useFakeTimers();
+    const artist = {
+      id: scenario === "renamed" ? "soundcloud:users:123" : "csv:missing",
+      name: "Artist", username: "artist", permalink_url: "https://soundcloud.com/old-name", avatar_url: null,
+    };
+    const state = new Map<string, string>([["historical_scan_completed_at", "previous-cycle"]]);
+    let deleted = 0;
+    let updated = 0;
+    const db = {
+      prepare: (sql: string) => {
+        const statement = {
+          bindings: [] as unknown[],
+          bind(...values: unknown[]) { statement.bindings = values; return statement; },
+          first: async () => {
+            if (sql.includes("COUNT(*)")) return { count: 1 };
+            if (sql.includes("soundcloud_token_cache")) return { access_token: "token", expires_at: Date.now() + 3_600_000 };
+            const key = sql.match(/key = '([^']+)'/)?.[1];
+            return key && state.has(key) ? { value: state.get(key) } : null;
+          },
+          all: async () => {
+            if (sql.includes("FROM sync_state")) return { results: [...state].map(([key, value]) => ({ key, value })) };
+            if (sql.includes("FROM artists")) return { results: [artist] };
+            return { results: [] };
+          },
+          run: async () => {
+            if (sql.startsWith("DELETE FROM artists")) deleted++;
+            if (sql.startsWith("UPDATE artists SET")) updated++;
+            if (sql.includes("INSERT INTO sync_state")) {
+              const key = sql.match(/VALUES \('([^']+)'/)?.[1];
+              const literal = sql.match(/VALUES \('[^']+', '([^']*)'\)/)?.[1];
+              if (key) state.set(key, String(statement.bindings[0] ?? literal ?? ""));
+            }
+            return { meta: { changes: 1 } };
+          },
+        };
+        return statement;
+      },
+      batch: async (statements: Array<{ run: () => Promise<unknown> }>) => {
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        return results;
+      },
+    } as unknown as Parameters<typeof worker.scheduled>[1]["DB"];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/resolve") {
+        if (scenario === "profile404" || scenario === "renamed") return new Response(null, { status: 404 });
+        if (scenario === "profile503") return new Response(null, { status: 503 });
+        return new Response(null, { status: 302, headers: { Location: "https://api.soundcloud.com/users/123" } });
+      }
+      if (url.pathname.endsWith("/tracks")) return new Response(null, { status: 404 });
+      if (url.pathname.endsWith("/playlists")) return Response.json({ collection: [] });
+      return Response.json({ id: 123, username: "artist", permalink_url: "https://soundcloud.com/new-name", followers_count: scenario === "renamed" ? 100 : 101 });
+    }));
+    const env = { DB: db, SOUNDCLOUD_CLIENT_ID: "id", SOUNDCLOUD_CLIENT_SECRET: "secret" } as Parameters<typeof worker.scheduled>[1];
+    const controller = { cron: scan === "historical" ? "15,45 * * * *" : "*/6 * * * *" } as ScheduledController;
+    const run = freshWorker.scheduled(controller, env, {} as Parameters<typeof worker.scheduled>[2]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await run;
+    expect(deleted).toBe(shouldDelete ? 1 : 0);
+    expect(updated).toBe(scenario === "renamed" ? 1 : 0);
+    if (scan === "historical" && shouldDelete) expect(state.get("historical_scan_active")).toBe("0");
+  });
+
   it("restarts the initial catalog scan once, processes five artists per run, and stops when complete", async () => {
     vi.resetModules();
     const { default: freshWorker } = await import("../src/index");

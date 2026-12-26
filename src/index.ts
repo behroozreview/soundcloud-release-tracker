@@ -652,6 +652,45 @@ async function sendPendingReleaseNotifications(env: Env): Promise<void> {
   }
 }
 
+async function resolveTrackedArtist(
+  artist: ArtistRow,
+  env: Env,
+  token: string,
+): Promise<Awaited<ReturnType<typeof resolveArtist>> | null> {
+  try {
+    return await resolveArtist(artist.permalink_url, env, token);
+  } catch (error) {
+    if (!(error instanceof SoundCloudError) || error.status !== 404) throw error;
+  }
+
+  if (/^(?:soundcloud:users:)?\d+$/.test(artist.id)) {
+    try {
+      const resolved = await resolveArtist(artist.id, env, token);
+      await env.DB.prepare(
+        `UPDATE artists SET name = ?, username = ?, permalink_url = ?, avatar_url = ?
+         WHERE id = ? AND permalink_url = ?`,
+      ).bind(resolved.name, resolved.username, resolved.permalink_url, resolved.avatar_url,
+        artist.id, artist.permalink_url).run();
+      return resolved;
+    } catch (error) {
+      if (!(error instanceof SoundCloudError) || error.status !== 404) throw error;
+    }
+  }
+
+  const [, deleted] = await env.DB.batch([
+    env.DB.prepare(
+      `DELETE FROM release_notifications WHERE sent_at IS NULL AND release_id IN (
+         SELECT r.id FROM releases r JOIN artists a ON a.id = r.artist_id
+         WHERE a.id = ? AND a.permalink_url = ?
+       )`,
+    ).bind(artist.id, artist.permalink_url),
+    env.DB.prepare("DELETE FROM artists WHERE id = ? AND permalink_url = ?")
+      .bind(artist.id, artist.permalink_url),
+  ]);
+  if (deleted.meta.changes) console.log(`Removed missing SoundCloud profile ${artist.username} (${artist.id}).`);
+  return null;
+}
+
 async function syncArtists(env: Env, after: string): Promise<{
   total: number;
   synced: number;
@@ -696,7 +735,12 @@ async function syncArtists(env: Env, after: string): Promise<{
 
   for (const artist of artists) {
     try {
-      const resolvedArtist = await resolveArtist(artist.permalink_url, env, token);
+      const resolvedArtist = await resolveTrackedArtist(artist, env, token);
+      if (!resolvedArtist) {
+        results.push({ artist_id: artist.id, username: artist.username, success: true, releases_found: 0 });
+        nextCursor = artist.id;
+        continue;
+      }
 
       if (!hasMoreThanMinimumFollowers(resolvedArtist.followers_count)) {
         await env.DB.prepare("DELETE FROM releases WHERE artist_id = ?").bind(artist.id).run();
@@ -809,13 +853,13 @@ async function syncHistoricalArtist(env: Env): Promise<"progress" | "complete" |
 
   try {
     const token = await getAccessToken(env);
-    const resolvedArtist = await resolveArtist(artist.permalink_url, env, token);
-    if (!hasMoreThanMinimumFollowers(resolvedArtist.followers_count)) {
+    const resolvedArtist = await resolveTrackedArtist(artist, env, token);
+    if (resolvedArtist && !hasMoreThanMinimumFollowers(resolvedArtist.followers_count)) {
       await env.DB.prepare("DELETE FROM releases WHERE artist_id = ?").bind(artist.id).run();
       console.log(
         `Skipped historical refresh for ${resolvedArtist.username}: follower count is not above ${MINIMUM_FOLLOWERS}; stored releases removed`,
       );
-    } else {
+    } else if (resolvedArtist) {
       const previousReleases = await env.DB.prepare(
         "SELECT id, last_synced_at FROM releases WHERE artist_id = ?",
       ).bind(artist.id).all<{ id: string; last_synced_at: string }>();
