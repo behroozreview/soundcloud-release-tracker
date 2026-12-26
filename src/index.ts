@@ -890,7 +890,7 @@ export default {
       }
       return fetchAdminAsset("/admin", request, env);
     }
-    if (request.method === "GET" && url.pathname === "/leaderboard.html") {
+    if (request.method === "GET" && ["/leaderboard", "/leaderboard/", "/leaderboard.html"].includes(url.pathname)) {
       if (!(await isLeaderboardReady(env))) {
         return Response.redirect(new URL("/", request.url), 302);
       }

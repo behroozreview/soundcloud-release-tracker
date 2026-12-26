@@ -368,14 +368,15 @@ describe("leaderboard availability", () => {
         first: async () => null,
       }),
     } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
-    const response = await worker.fetch(
-      new Request("https://tracker.test/leaderboard.html?year=2025"),
-      { DB: db } as Parameters<typeof worker.fetch>[1],
-      {} as Parameters<typeof worker.fetch>[2],
-    );
-
-    expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toBe("https://tracker.test/");
+    for (const path of ["/leaderboard", "/leaderboard/", "/leaderboard.html"]) {
+      const response = await worker.fetch(
+        new Request(`https://tracker.test${path}?year=2025`),
+        { DB: db } as Parameters<typeof worker.fetch>[1],
+        {} as Parameters<typeof worker.fetch>[2],
+      );
+      expect(response.status).toBe(302);
+      expect(response.headers.get("Location")).toBe("https://tracker.test/");
+    }
   });
 
   it("serves the leaderboard page after the initial scan completes", async () => {
