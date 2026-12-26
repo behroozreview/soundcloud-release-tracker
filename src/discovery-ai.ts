@@ -33,6 +33,9 @@ export async function inspectDiscoveryAi(env: DiscoveryAiEnv): Promise<Discovery
   if (!/^[a-f0-9]{32}$/.test(env.DISCOVERY_CLOUDFLARE_ACCOUNT_ID ?? "")) return unavailable("The Cloudflare account ID is missing or invalid.");
   try {
     let expectedTotal: number | undefined;
+    let expectedPageSize: number | undefined;
+    let totalIsMissing: boolean | undefined;
+    const seenSubscriptionIds = new Set<string>();
     for (let page = 1; page <= 10; page++) {
       const url = new URL(`https://api.cloudflare.com/client/v4/accounts/${env.DISCOVERY_CLOUDFLARE_ACCOUNT_ID}/subscriptions`);
       url.searchParams.set("page", String(page));
@@ -61,8 +64,8 @@ export async function inspectDiscoveryAi(env: DiscoveryAiEnv): Promise<Discovery
       }
       const body = await response.json() as {
         success?: boolean;
-        result?: Array<{ rate_plan?: { id?: string } }>;
-        result_info?: { page?: number; per_page?: number; count?: number; total_count?: number };
+        result?: Array<{ id?: string; rate_plan?: { id?: string } }>;
+        result_info?: { page?: number; per_page?: number; count?: number; total_count?: number | null };
       };
       const info = body.result_info;
       if (body.success !== true) return unavailable("The Cloudflare billing API did not report a successful subscription lookup.");
@@ -70,15 +73,27 @@ export async function inspectDiscoveryAi(env: DiscoveryAiEnv): Promise<Discovery
       if (!info) return unavailable("The Cloudflare billing API did not return pagination metadata.");
       if (info.page !== page) return unavailable(`The Cloudflare billing API returned page ${safeNumber(info.page)} instead of ${page}.`);
       if (!Number.isInteger(info.per_page) || !info.per_page || info.per_page < 1) return unavailable("The Cloudflare billing API did not report a valid page size.");
-      if (!Number.isInteger(info.total_count) || info.total_count === undefined || info.total_count < 0) return unavailable("The Cloudflare billing API did not report a valid total subscription count.");
-      if (info.count !== body.result.length) return unavailable(`The Cloudflare billing API's page count does not match the returned subscriptions (reported ${safeNumber(info.count)}, received ${body.result.length}).`);
+      const missingTotal = info.total_count == null;
+      if (!missingTotal && (!Number.isSafeInteger(info.total_count) || info.total_count! < 0)) return unavailable("The Cloudflare billing API did not report a valid total subscription count.");
+      if (totalIsMissing !== undefined && totalIsMissing !== missingTotal) return unavailable("The Cloudflare billing API changed its pagination metadata during verification.");
+      totalIsMissing = missingTotal;
+      if (info.count !== undefined && info.count !== body.result.length) return unavailable(`The Cloudflare billing API's page count does not match the returned subscriptions (reported ${safeNumber(info.count)}, received ${body.result.length}).`);
       if (body.result.length > info.per_page) return unavailable("The Cloudflare billing API returned more subscriptions than the page size.");
-      if (expectedTotal !== undefined && expectedTotal !== info.total_count) return unavailable("The total subscription count changed during verification.");
-      expectedTotal = info.total_count;
-      const pages = Math.ceil(info.total_count / info.per_page);
-      const expectedCount = Math.max(0, Math.min(info.per_page, info.total_count - (page - 1) * info.per_page));
-      if (pages > 10 || body.result.length !== expectedCount) return unavailable("The complete Cloudflare subscription list could not be verified.");
+      if (expectedPageSize !== undefined && expectedPageSize !== info.per_page) return unavailable("The subscription page size changed during verification.");
+      expectedPageSize = info.per_page;
+      let pages: number | undefined;
+      if (info.total_count != null) {
+        if (expectedTotal !== undefined && expectedTotal !== info.total_count) return unavailable("The total subscription count changed during verification.");
+        expectedTotal = info.total_count;
+        pages = Math.ceil(info.total_count / info.per_page);
+        const expectedCount = Math.max(0, Math.min(info.per_page, info.total_count - (page - 1) * info.per_page));
+        if (pages > 10 || body.result.length !== expectedCount) return unavailable("The complete Cloudflare subscription list could not be verified.");
+      }
       for (const subscription of body.result) {
+        if (missingTotal && (page > 1 || body.result.length === info.per_page)) {
+          if (typeof subscription.id !== "string" || !subscription.id || seenSubscriptionIds.has(subscription.id)) return unavailable("The Cloudflare billing API returned missing or repeated subscription identifiers.");
+          seenSubscriptionIds.add(subscription.id);
+        }
         const plan = subscription.rate_plan?.id;
         if (typeof plan !== "string") return unavailable("A Cloudflare subscription has no identifiable plan.");
         if (plan.toUpperCase().includes("WORKERS") && plan.toUpperCase() !== "WORKERS_FREE") {
@@ -86,7 +101,8 @@ export async function inspectDiscoveryAi(env: DiscoveryAiEnv): Promise<Discovery
           return unavailable(`A paid or unrecognized Workers subscription was found${label}.`);
         }
       }
-      if (page >= pages) return { available: true, reason: null };
+      // Cloudflare documents a short page as the end of a paginated list.
+      if (pages !== undefined ? page >= pages : body.result.length < info.per_page) return { available: true, reason: null };
     }
   } catch (error) {
     console.error("Could not verify the Workers Free plan for discovery AI:", error);

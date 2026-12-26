@@ -79,6 +79,36 @@ describe("discovery AI free-plan safeguard", () => {
     expect(await canUseDiscoveryAi(env)).toBe(true);
   });
 
+  it("checks every page when the billing API omits the total count", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const page = Number(new URL(String(input)).searchParams.get("page"));
+      return Response.json({ success: true, result: page === 1 ? [{ id: "first", rate_plan: { id: "OTHER" } }] : [], result_info: { page, per_page: 1, count: page === 1 ? 1 : 0 } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await canUseDiscoveryAi(env)).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a paid plan on a later page without a total count", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const page = Number(new URL(String(input)).searchParams.get("page"));
+      return Response.json({ success: true, result: [{ id: String(page), rate_plan: { id: page === 1 ? "OTHER" : "WORKERS_PAID" } }], result_info: { page, per_page: 1, count: 1 } });
+    }));
+    expect(await assessDiscoveryCandidates(env)).toBe(0);
+    expect(ai.run).not.toHaveBeenCalled();
+  });
+
+  it("fails closed on repeated pages or an invalid total count", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const page = Number(new URL(String(input)).searchParams.get("page"));
+      return Response.json({ success: true, result: [{ id: "same", rate_plan: { id: "OTHER" } }], result_info: { page, per_page: 1, count: 1 } });
+    }));
+    expect((await inspectDiscoveryAi(env)).reason).toContain("repeated subscription identifiers");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [], result_info: { page: 1, per_page: 50, count: 0, total_count: -1 } })));
+    expect((await inspectDiscoveryAi(env)).reason).toContain("valid total subscription count");
+    expect(ai.run).not.toHaveBeenCalled();
+  });
+
   it("caps assessment attempts and retains validated results", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [], result_info: { page: 1, per_page: 50, count: 0, total_count: 0 } })));
     const saved: unknown[][] = [];
