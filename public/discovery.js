@@ -121,7 +121,8 @@ assess.addEventListener("click", async () => {
   showMessage("Reviewing suggestions…");
   try {
     const result = await api("/api/admin/discovery/assess", { method: "POST" });
-    showMessage(result.assessed ? `Reviewed ${result.assessed} suggestions with AI.` : "No suggestions were reviewed. The daily AI limit may have been reached.");
+    const summary = result.assessed ? `Reviewed ${result.assessed} suggestions with AI.` : "No suggestions were reviewed.";
+    showMessage(result.reason ? `${summary} ${result.reason}` : summary);
     await loadCandidates();
   } catch (error) {
     showMessage(error.message, true);

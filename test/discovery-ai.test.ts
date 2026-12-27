@@ -19,7 +19,7 @@ afterEach(() => {
 
 describe("discovery AI free-plan safeguard", () => {
   it("never invokes AI when the billing token is missing", async () => {
-    expect(await assessDiscoveryCandidates({ ...env, DISCOVERY_BILLING_READ_TOKEN: undefined })).toBe(0);
+    expect(await assessDiscoveryCandidates({ ...env, DISCOVERY_BILLING_READ_TOKEN: undefined })).toEqual({ assessed: 0, reason: expect.stringContaining("paused") });
     expect(await inspectDiscoveryAi({ ...env, DISCOVERY_BILLING_READ_TOKEN: undefined })).toEqual({
       available: false, reason: "The billing-read token is not configured.",
     });
@@ -31,7 +31,7 @@ describe("discovery AI free-plan safeguard", () => {
       const page = new URL(String(input)).searchParams.get("page");
       return Response.json({ success: true, result: page === "1" ? [{ rate_plan: { id: "OTHER" } }] : [{ rate_plan: { id: "WORKERS_PAID" } }], result_info: { page: Number(page), per_page: 1, count: 1, total_count: 2 } });
     }));
-    expect(await assessDiscoveryCandidates(env)).toBe(0);
+    expect(await assessDiscoveryCandidates(env)).toEqual({ assessed: 0, reason: expect.stringContaining("paused") });
     expect(ai.run).not.toHaveBeenCalled();
     expect((await inspectDiscoveryAi(env)).reason).toContain("paid or unrecognized");
   });
@@ -94,7 +94,7 @@ describe("discovery AI free-plan safeguard", () => {
       const page = Number(new URL(String(input)).searchParams.get("page"));
       return Response.json({ success: true, result: [{ id: String(page), rate_plan: { id: page === 1 ? "OTHER" : "WORKERS_PAID" } }], result_info: { page, per_page: 1, count: 1 } });
     }));
-    expect(await assessDiscoveryCandidates(env)).toBe(0);
+    expect(await assessDiscoveryCandidates(env)).toEqual({ assessed: 0, reason: expect.stringContaining("paused") });
     expect(ai.run).not.toHaveBeenCalled();
   });
 
@@ -109,26 +109,32 @@ describe("discovery AI free-plan safeguard", () => {
     expect(ai.run).not.toHaveBeenCalled();
   });
 
-  it("caps assessment attempts and retains validated results", async () => {
+  it("accepts Cloudflare chat completions and does not impose a daily attempt cap", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [], result_info: { page: 1, per_page: 50, count: 0, total_count: 0 } })));
     const saved: unknown[][] = [];
-    let attempts = 0;
     const realDb = {
       prepare: (sql: string) => {
+        if (sql.includes("discovery_ai_attempts")) throw new Error("An app-level daily cap must not be used");
         const statement = {
           bindings: [] as unknown[],
           bind(...values: unknown[]) { statement.bindings = values; return statement; },
           all: async () => ({ results: Array.from({ length: 7 }, (_, index) => ({ id: String(index), username: "artist", description: "Persian rap" })) }),
-          first: async () => ++attempts <= 5 ? { value: String(attempts) } : null,
           run: async () => { if (sql.startsWith("UPDATE discovery_candidates")) saved.push(statement.bindings); return { meta: { changes: 1 } }; },
         };
         return statement;
       },
     } as unknown as D1Database;
-    const model = { run: vi.fn(async () => ({ response: JSON.stringify({ assessment: "likely relevant", reason: "The profile mentions Persian rap." }) })) } as unknown as Ai;
-    expect(await assessDiscoveryCandidates({ ...env, DB: realDb, AI: model })).toBe(5);
-    expect(model.run).toHaveBeenCalledTimes(5);
-    expect(saved).toHaveLength(5);
+    const model = { run: vi.fn(async () => ({ choices: [{ message: { content: JSON.stringify({ assessment: "likely relevant", reason: "The profile mentions Persian rap." }) } }] })) } as unknown as Ai;
+    expect(await assessDiscoveryCandidates({ ...env, DB: realDb, AI: model })).toEqual({ assessed: 7 });
+    expect(model.run).toHaveBeenCalledTimes(7);
+    expect(saved).toHaveLength(7);
     expect(saved[0]).toEqual(["likely relevant", "The profile mentions Persian rap.", "0"]);
+  });
+
+  it("reports an invalid model response instead of claiming a daily limit", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [], result_info: { page: 1, per_page: 50, count: 0, total_count: 0 } })));
+    const realDb = { prepare: () => ({ all: async () => ({ results: [{ id: "1", username: "artist", description: null }] }) }) } as unknown as D1Database;
+    const model = { run: vi.fn(async () => ({ choices: [{ message: { content: "invalid JSON" } }] })) } as unknown as Ai;
+    expect(await assessDiscoveryCandidates({ ...env, DB: realDb, AI: model })).toEqual({ assessed: 0, reason: expect.stringContaining("invalid review") });
   });
 });

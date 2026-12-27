@@ -284,7 +284,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (!(await canUseDiscoveryAi(env))) {
       return json({ error: "AI review is paused because the Workers Free plan could not be verified." }, 503);
     }
-    return json({ assessed: await assessDiscoveryCandidates(env) });
+    return json(await assessDiscoveryCandidates(env));
   }
 
   const discoveryAction = url.pathname.match(/^\/api\/admin\/discovery\/([^/]+)\/(add|dismiss)$/);

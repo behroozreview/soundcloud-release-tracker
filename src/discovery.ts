@@ -134,8 +134,8 @@ export async function runDiscovery(env: DiscoveryEnv): Promise<{ scanned: number
       `INSERT INTO sync_state (key, value) VALUES ('discovery_last_run', ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     ).bind(today).run();
-    const assessed = await assessDiscoveryCandidates(env);
-    return { scanned, candidates: candidates.size, assessed };
+    const assessment = await assessDiscoveryCandidates(env);
+    return { scanned, candidates: candidates.size, assessed: assessment.assessed };
   } finally {
     await env.DB.prepare("DELETE FROM discovery_lease WHERE id = 1 AND token = ?").bind(token).run();
   }
