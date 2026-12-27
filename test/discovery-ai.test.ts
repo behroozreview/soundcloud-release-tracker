@@ -127,6 +127,7 @@ describe("discovery AI free-plan safeguard", () => {
     const model = { run: vi.fn(async () => ({ choices: [{ message: { content: JSON.stringify({ assessment: "likely relevant", reason: "The profile mentions Persian rap." }) } }] })) } as unknown as Ai;
     expect(await assessDiscoveryCandidates({ ...env, DB: realDb, AI: model })).toEqual({ assessed: 7 });
     expect(model.run).toHaveBeenCalledTimes(7);
+    expect(model.run).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ chat_template_kwargs: { enable_thinking: false } }));
     expect(saved).toHaveLength(7);
     expect(saved[0]).toEqual(["likely relevant", "The profile mentions Persian rap.", "0"]);
   });
@@ -136,5 +137,14 @@ describe("discovery AI free-plan safeguard", () => {
     const realDb = { prepare: () => ({ all: async () => ({ results: [{ id: "1", username: "artist", description: null }] }) }) } as unknown as D1Database;
     const model = { run: vi.fn(async () => ({ choices: [{ message: { content: "invalid JSON" } }] })) } as unknown as Ai;
     expect(await assessDiscoveryCandidates({ ...env, DB: realDb, AI: model })).toEqual({ assessed: 0, reason: expect.stringContaining("invalid review") });
+  });
+
+  it("reports a truncated response without exposing model output", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, result: [], result_info: { page: 1, per_page: 50, count: 0, total_count: 0 } })));
+    const realDb = { prepare: () => ({ all: async () => ({ results: [{ id: "1", username: "artist", description: null }] }) }) } as unknown as D1Database;
+    const model = { run: vi.fn(async () => ({ choices: [{ finish_reason: "length", message: { content: "sensitive partial text" } }] })) } as unknown as Ai;
+    const result = await assessDiscoveryCandidates({ ...env, DB: realDb, AI: model });
+    expect(result.reason).toContain("output limit");
+    expect(result.reason).not.toContain("sensitive");
   });
 });
