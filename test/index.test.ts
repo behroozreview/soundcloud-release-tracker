@@ -379,7 +379,7 @@ describe("leaderboard availability", () => {
         first: async () => null,
       }),
     } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
-    for (const path of ["/leaderboard", "/leaderboard/", "/leaderboard.html"]) {
+    for (const path of ["/leaderboard", "/leaderboard/", "/leaderboard.html", "/stats", "/stats/", "/stats.html"]) {
       const response = await worker.fetch(
         new Request(`https://tracker.test${path}?year=2025`),
         { DB: db } as Parameters<typeof worker.fetch>[1],
@@ -390,7 +390,7 @@ describe("leaderboard availability", () => {
     }
   });
 
-  it("serves the leaderboard page after the initial scan completes", async () => {
+  it("serves the statistics page after the initial scan completes", async () => {
     const requestedAssets: string[] = [];
     const db = {
       prepare: () => ({
@@ -398,7 +398,7 @@ describe("leaderboard availability", () => {
       }),
     } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
     const response = await worker.fetch(
-      new Request("https://tracker.test/leaderboard.html"),
+      new Request("https://tracker.test/stats.html"),
       {
         DB: db,
         ASSETS: {
@@ -412,7 +412,14 @@ describe("leaderboard availability", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(requestedAssets).toEqual(["/leaderboard.html"]);
+    expect(requestedAssets).toEqual(["/stats.html"]);
+  });
+
+  it("redirects old leaderboard links to statistics and preserves the year", async () => {
+    const db = { prepare: () => ({ first: async () => ({ value: "2026-12-24T00:00:00.000Z" }) }) } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
+    const response = await worker.fetch(new Request("https://tracker.test/leaderboard.html?year=2025"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("https://tracker.test/stats?year=2025");
   });
 
   it("does not return partial leaderboard data while the initial scan is incomplete", async () => {

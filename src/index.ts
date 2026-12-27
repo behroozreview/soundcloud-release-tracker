@@ -1072,9 +1072,13 @@ export default {
       }
       return fetchAdminAsset("/admin", request, env);
     }
-    if (request.method === "GET" && ["/leaderboard", "/leaderboard/", "/leaderboard.html"].includes(url.pathname)) {
+    if (request.method === "GET" && ["/leaderboard", "/leaderboard/", "/leaderboard.html", "/stats", "/stats/", "/stats.html"].includes(url.pathname)) {
       if (!(await isLeaderboardReady(env))) {
         return Response.redirect(new URL("/", request.url), 302);
+      }
+      if (url.pathname.startsWith("/leaderboard")) {
+        url.pathname = "/stats";
+        return Response.redirect(url, 302);
       }
     }
     if (url.pathname.startsWith("/api/")) {

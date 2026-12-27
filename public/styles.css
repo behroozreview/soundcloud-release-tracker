@@ -31,7 +31,9 @@ a { color: inherit; }
 .admin-link:hover { color: var(--orange); }
 .admin-badge { color: var(--orange); font-weight: 700; }
 .sync-note { color: var(--muted); font-size: 12px; }
-.status-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #78a56c; }
+.status-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #78a56c; animation: status-pulse 3s ease-in-out infinite; }
+@keyframes status-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .status-dot { animation: none; } }
 .intro { padding: 58px 0 38px; }
 .eyebrow { margin: 0 0 11px; color: var(--orange); font-size: 10px; line-height: 1.4; font-weight: 700; letter-spacing: .16em; }
 h1, h2, h3, p { margin-top: 0; }

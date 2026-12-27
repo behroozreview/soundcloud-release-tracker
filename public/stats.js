@@ -128,7 +128,7 @@ async function loadLeaderboard() {
 
 yearSelect.addEventListener("change", () => {
   const query = yearSelect.value === "all" ? "" : `?year=${encodeURIComponent(yearSelect.value)}`;
-  window.history.replaceState(null, "", `/leaderboard.html${query}`);
+  window.history.replaceState(null, "", `/stats${query}`);
   loadLeaderboard();
 });
 

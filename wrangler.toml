@@ -12,7 +12,7 @@ DISCOVERY_FREE_PLAN_CONFIRMED = "true"
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/admin", "/admin/*", "/admin.html", "/leaderboard", "/leaderboard/", "/leaderboard.html"]
+run_worker_first = ["/api/*", "/admin", "/admin/*", "/admin.html", "/leaderboard", "/leaderboard/", "/leaderboard.html", "/stats", "/stats/", "/stats.html"]
 
 [[d1_databases]]
 binding = "DB"
