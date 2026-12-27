@@ -24,14 +24,8 @@ a { color: inherit; }
 .brand { display: inline-flex; align-items: center; gap: 11px; font-size: 14px; font-weight: 700; letter-spacing: -.02em; text-decoration: none; }
 .brand-logo { width: 40px; height: 40px; flex: 0 0 auto; border-radius: 8px; object-fit: cover; }
 .main-nav { display: flex; align-items: center; gap: 20px; height: 100%; }
-.nav-link, .nav-dropdown summary { color: var(--muted); font-size: 11px; text-decoration: none; cursor: pointer; list-style: none; }
-.nav-link:hover, .nav-dropdown summary:hover, .nav-dropdown summary[aria-current="page"] { color: var(--orange); }
-.nav-dropdown { position: relative; display: flex; align-items: center; height: 100%; }
-.nav-dropdown summary::-webkit-details-marker { display: none; }
-.nav-dropdown summary::after { content: "⌄"; margin-left: 5px; }
-.nav-menu { position: absolute; z-index: 2; top: calc(100% - 12px); left: -12px; display: grid; min-width: 145px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); box-shadow: 0 8px 20px #25251f14; }
-.nav-menu a { padding: 9px 10px; border-radius: 5px; color: #48473f; font-size: 11px; text-decoration: none; white-space: nowrap; }
-.nav-menu a:hover { background: #f5f3ee; color: var(--orange); }
+.nav-link { color: var(--muted); font-size: 11px; text-decoration: none; cursor: pointer; }
+.nav-link:hover, .nav-link[aria-current="page"] { color: var(--orange); }
 .topbar-actions { display: flex; align-items: center; gap: 18px; }
 .admin-link, .admin-badge { color: var(--muted); font-size: 11px; text-decoration: none; }
 .admin-link:hover { color: var(--orange); }

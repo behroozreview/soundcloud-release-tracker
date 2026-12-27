@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f5f3ee">
-    <title>Leaderboards — Rap Radar</title>
+    <title>Statistics — Rap Radar</title>
     <link rel="icon" type="image/png" href="/favicon.png">
     <link rel="stylesheet" href="/styles.css">
   </head>
@@ -17,13 +17,7 @@
         </a>
         <nav class="main-nav" aria-label="Main navigation">
           <a class="nav-link" href="/">Weekly</a>
-          <details class="nav-dropdown">
-            <summary aria-current="page">Leaderboards</summary>
-            <div class="nav-menu">
-              <a href="/leaderboard.html">All-time top 30</a>
-              <a data-year-link href="/leaderboard.html">Yearly top 30</a>
-            </div>
-          </details>
+          <a class="nav-link" href="/leaderboard.html" aria-current="page">Statistics</a>
         </nav>
         <div class="topbar-actions">
           <a class="admin-link" href="/admin">Admin</a>
@@ -31,7 +25,7 @@
       </header>
 
       <section class="intro">
-        <h1 class="radar-title">SoundCloud <span class="radar-accent">charts</span></h1>
+        <h1 class="radar-title">SoundCloud <span class="radar-accent">statistics</span></h1>
         <p class="lede">The most-played individual songs from the artists on your radar.</p>
       </section>
 
@@ -39,13 +33,13 @@
         <div class="section-heading release-heading">
           <div>
             <p class="eyebrow">TOP 30 SONGS</p>
-            <h2 id="leaderboard-title">All-time leaderboard</h2>
+            <h2 id="leaderboard-title">All-time statistics</h2>
             <p id="leaderboard-caption" class="muted">Ranked by current SoundCloud plays.</p>
           </div>
           <div class="filters">
             <label>
               <span>Release year</span>
-              <select id="leaderboard-year" aria-label="Filter leaderboard by release year">
+              <select id="leaderboard-year" aria-label="Filter statistics by release year">
                 <option value="all">All time</option>
               </select>
             </label>

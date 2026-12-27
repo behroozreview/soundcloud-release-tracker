@@ -213,7 +213,7 @@ async function loadLeaderboardNavigation() {
     const status = await api("/api/leaderboard/status");
     navigation.hidden = !status.ready;
   } catch (error) {
-    console.error("Could not check leaderboard availability:", error);
+    console.error("Could not check statistics availability:", error);
   }
 }
 

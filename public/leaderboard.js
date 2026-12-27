@@ -24,13 +24,6 @@ function setMessage(text, isError = false) {
   message.classList.toggle("error", isError);
 }
 
-function updateYearLink() {
-  const currentYear = new Date().getUTCFullYear();
-  document.querySelectorAll("[data-year-link]").forEach((link) => {
-    link.href = `/leaderboard.html?year=${currentYear}`;
-  });
-}
-
 function setYearOptions(years, requestedYear) {
   yearSelect.replaceChildren(new Option("All time", "all"));
   if (requestedYear && !years.includes(requestedYear)) {
@@ -122,7 +115,7 @@ async function loadLeaderboard() {
   try {
     const data = await api(path);
     setYearOptions(data.years, data.year);
-    title.textContent = data.year ? `${data.year} leaderboard` : "All-time leaderboard";
+    title.textContent = data.year ? `${data.year} statistics` : "All-time statistics";
     caption.textContent = data.year
       ? `Ranked by current plays for songs released in ${data.year}.`
       : "Ranked by current SoundCloud plays.";
@@ -139,5 +132,4 @@ yearSelect.addEventListener("change", () => {
   loadLeaderboard();
 });
 
-updateYearLink();
 loadLeaderboard();

@@ -311,7 +311,7 @@ describe("GET /api/leaderboard", () => {
           all: async () => {
             queries.push({ sql, bindings: statement.bindings });
             if (sql.includes("SELECT DISTINCT")) {
-              return { results: [{ year: "2024" }, { year: "2023" }] };
+              return { results: [{ year: "2107" }, { year: "2024" }, { year: "2023" }, { year: "1392" }, { year: "oops" }] };
             }
             return { results: sql.includes("LIMIT 30") ? songRows.slice(0, 30) : songRows };
           },
@@ -345,7 +345,7 @@ describe("GET /api/leaderboard", () => {
   });
 
   it("rejects malformed and future years", async () => {
-    for (const year of ["20xx", "2999"]) {
+    for (const year of ["20xx", "1392", "2999"]) {
       const response = await worker.fetch(
         new Request(`https://tracker.test/api/leaderboard?year=${year}`),
         {} as Parameters<typeof worker.fetch>[1],

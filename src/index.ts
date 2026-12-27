@@ -96,6 +96,8 @@ const HISTORICAL_LEASE_MS = 16 * 60 * 1000;
 const INITIAL_HISTORICAL_TIME_BUDGET_MS = 4 * 60 * 1000;
 const TELEGRAM_NOTIFICATION_WINDOW_DAYS = 7;
 const TELEGRAM_CLAIM_LEASE_MS = 5 * 60 * 1000;
+const isValidStatisticsYear = (year: string): boolean =>
+  /^\d{4}$/.test(year) && Number(year) >= 1900 && Number(year) <= new Date().getUTCFullYear();
 const ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60;
 const ADMIN_SESSION_COOKIE = "release_tracker_admin";
 
@@ -446,12 +448,12 @@ async function api(request: Request, env: Env): Promise<Response> {
     const year = url.searchParams.get("year");
     if (
       year !== null &&
-      (!/^\d{4}$/.test(year) || Number(year) < 1900 || Number(year) > new Date().getUTCFullYear())
+      !isValidStatisticsYear(year)
     ) {
       throw new HttpError("Choose a valid release year.", 400);
     }
     if (!(await isLeaderboardReady(env))) {
-      return json({ error: "Leaderboards will be available after the initial catalog refresh." }, 503);
+      return json({ error: "Statistics will be available after the initial catalog refresh." }, 503);
     }
     const yearFilter = year === null ? "" : "AND s.release_date >= ? AND s.release_date < ?";
     const query = `${SONG_CANDIDATES_CTE}
@@ -476,7 +478,7 @@ async function api(request: Request, env: Env): Promise<Response> {
        WHERE s.duplicate_rank = 1
        ORDER BY year DESC`,
     ).all<{ year: string }>();
-    return json({ year, years: years.results.map((item) => item.year), songs: results.results });
+    return json({ year, years: years.results.map((item) => item.year).filter(isValidStatisticsYear), songs: results.results });
   }
 
   throw new HttpError("API route not found.", 404);
