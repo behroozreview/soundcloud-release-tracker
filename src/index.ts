@@ -9,6 +9,7 @@ import {
 } from "./soundcloud";
 import { canonicalProfile, listDiscoveryCandidates, runDiscovery, runDiscoveryValidation, verifyDiscoveryCandidate } from "./discovery";
 import { assessDiscoveryCandidates, canUseDiscoveryAi, inspectDiscoveryAi } from "./discovery-ai";
+import { cachedStatistics, StatisticsCacheBusy } from "./statistics-cache";
 
 interface Env {
   DB: D1Database;
@@ -455,6 +456,20 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (!(await isLeaderboardReady(env))) {
       return json({ error: "Statistics will be available after the initial catalog refresh." }, 503);
     }
+    const years = await cachedStatistics(env.DB, "years", async () => {
+      const result = await env.DB.prepare(
+        `${SONG_CANDIDATES_CTE}
+         SELECT DISTINCT SUBSTR(s.release_date, 1, 4) AS year
+         FROM songs s
+         WHERE s.duplicate_rank = 1
+         ORDER BY year DESC`,
+      ).all<{ year: string }>();
+      return result.results.map((item) => item.year);
+    });
+    const validYears = years.value.filter(isValidStatisticsYear);
+    if (year !== null && !validYears.includes(year)) {
+      return json({ year, years: validYears, songs: [], updated_at: new Date(years.updatedAt).toISOString() });
+    }
     const yearFilter = year === null ? "" : "AND s.release_date >= ? AND s.release_date < ?";
     const query = `${SONG_CANDIDATES_CTE}
       SELECT s.track_id AS id, s.artist_id, s.title, s.permalink_url, s.artwork_url,
@@ -465,20 +480,12 @@ async function api(request: Request, env: Env): Promise<Response> {
       ORDER BY s.playback_count DESC, s.release_date DESC,
                a.name COLLATE NOCASE ASC, s.title COLLATE NOCASE ASC
       LIMIT 30`;
-    const statement = env.DB.prepare(query);
-    const results = year === null
-      ? await statement.all()
-      : await statement
-          .bind(`${year}-01-01`, `${Number(year) + 1}-01-01`)
-          .all();
-    const years = await env.DB.prepare(
-      `${SONG_CANDIDATES_CTE}
-       SELECT DISTINCT SUBSTR(s.release_date, 1, 4) AS year
-       FROM songs s
-       WHERE s.duplicate_rank = 1
-       ORDER BY year DESC`,
-    ).all<{ year: string }>();
-    return json({ year, years: years.results.map((item) => item.year).filter(isValidStatisticsYear), songs: results.results });
+    const songs = await cachedStatistics(env.DB, `songs:${year ?? "all"}`, async () => {
+      const statement = env.DB.prepare(query);
+      const result = year === null ? await statement.all() : await statement.bind(`${year}-01-01`, `${Number(year) + 1}-01-01`).all();
+      return result.results;
+    });
+    return json({ year, years: validYears, songs: songs.value, updated_at: new Date(songs.updatedAt).toISOString() });
   }
 
   throw new HttpError("API route not found.", 404);
@@ -1095,6 +1102,7 @@ export default {
         }
         return await api(request, env);
       } catch (error) {
+        if (error instanceof StatisticsCacheBusy) return json({ error: error.message }, 503);
         if (error instanceof HttpError) {
           return json({ error: error.message }, error.status);
         }

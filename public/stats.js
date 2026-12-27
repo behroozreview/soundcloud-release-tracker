@@ -11,6 +11,9 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
   timeZone: "UTC",
 });
+const updatedFormat = new Intl.DateTimeFormat(undefined, {
+  month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
+});
 
 async function api(path) {
   const response = await fetch(path);
@@ -119,6 +122,7 @@ async function loadLeaderboard() {
     caption.textContent = data.year
       ? `Ranked by current plays for songs released in ${data.year}.`
       : "Ranked by current SoundCloud plays.";
+    if (data.updated_at) caption.textContent += ` Updated ${updatedFormat.format(new Date(data.updated_at))} UTC.`;
     renderSongs(data.songs);
   } catch (error) {
     songList.replaceChildren();

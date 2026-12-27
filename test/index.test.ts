@@ -288,6 +288,7 @@ describe("GET /api/releases", () => {
 describe("GET /api/leaderboard", () => {
   it("returns individual song rows, limits results to 30, and filters by release year", async () => {
     const queries: Array<{ sql: string; bindings: unknown[] }> = [];
+    const state = new Map<string, string>();
     const songRows = Array.from({ length: 35 }, (_, index) => ({
       id: `track-${index}`,
       artist_id: "artist-1",
@@ -307,7 +308,25 @@ describe("GET /api/leaderboard", () => {
             statement.bindings = values;
             return statement;
           },
-          first: async () => ({ value: "2026-12-24T00:00:00.000Z" }),
+          first: async () => {
+            if (sql.includes("RETURNING value")) {
+              const [key, value] = statement.bindings.map(String);
+              if (state.has(key)) return null;
+              state.set(key, value);
+              return { value };
+            }
+            if (sql.includes("SELECT value FROM sync_state WHERE key = ?")) {
+              const value = state.get(String(statement.bindings[0]));
+              return value === undefined ? null : { value };
+            }
+            return { value: "2026-12-24T00:00:00.000Z" };
+          },
+          run: async () => {
+            const [key, value] = statement.bindings.map(String);
+            if (sql.startsWith("INSERT INTO sync_state")) state.set(key, value);
+            if (sql.startsWith("DELETE FROM sync_state") && state.get(key) === value) state.delete(key);
+            return { meta: { changes: 1 } };
+          },
           all: async () => {
             queries.push({ sql, bindings: statement.bindings });
             if (sql.includes("SELECT DISTINCT")) {
@@ -336,12 +355,18 @@ describe("GET /api/leaderboard", () => {
     expect(data.years).toEqual(["2024", "2023"]);
     expect(data.songs).toHaveLength(30);
     expect(data.songs[0].playback_count).toBe(1000);
-    expect(queries[0].bindings).toEqual(["2024-01-01", "2025-01-01"]);
-    expect(queries[0].sql).toContain("rt.playback_count");
-    expect(queries[0].sql).toContain("COALESCE(rt.release_date, r.release_date)");
-    expect(queries[0].sql).toContain("date_known DESC, release_date ASC");
-    expect(queries[0].sql).toContain("LIMIT 30");
-    expect(queries[0].sql).not.toContain("SUM(");
+    expect(queries[1].bindings).toEqual(["2024-01-01", "2025-01-01"]);
+    expect(queries[1].sql).toContain("rt.playback_count");
+    expect(queries[1].sql).toContain("COALESCE(rt.release_date, r.release_date)");
+    expect(queries[1].sql).toContain("date_known DESC, release_date ASC");
+    expect(queries[1].sql).toContain("LIMIT 30");
+    expect(queries[1].sql).not.toContain("SUM(");
+    const cachedResponse = await worker.fetch(new Request("https://tracker.test/api/leaderboard?year=2024"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    expect(await cachedResponse.json()).toEqual(data);
+    expect(queries).toHaveLength(2);
+    const emptyResponse = await worker.fetch(new Request("https://tracker.test/api/leaderboard?year=1900"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    expect(await emptyResponse.json()).toEqual(expect.objectContaining({ songs: [], year: "1900" }));
+    expect(queries).toHaveLength(2);
   });
 
   it("rejects malformed and future years", async () => {
