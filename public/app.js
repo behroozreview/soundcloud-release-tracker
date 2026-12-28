@@ -1,6 +1,7 @@
 import { cleanSoundCloudUrl } from "./soundcloud-url.js";
 import { renderPlayHistory } from "./play-history.js";
 import { matchesRelease, normalizeSearch } from "./release-search.js";
+import "./navigation.js";
 
 const artistForm = document.querySelector("#artist-form");
 const artistList = document.querySelector("#artist-list");

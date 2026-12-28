@@ -1,4 +1,5 @@
 import { cleanSoundCloudUrl } from "./soundcloud-url.js";
+import "./navigation.js";
 
 const songList = document.querySelector("#leaderboard-songs");
 const yearSelect = document.querySelector("#leaderboard-year");
