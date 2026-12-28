@@ -44,6 +44,10 @@
                 <span id="period-label">Week of</span>
                 <input id="week" type="date">
               </label>
+              <label id="monthly-search-container" class="release-search" hidden>
+                <span>Search artists or songs</span>
+                <input id="monthly-search" type="search" placeholder="Artist or song" autocomplete="off">
+              </label>
               <label>
                 <span>Sort by</span>
                 <select id="sort">
@@ -54,10 +58,6 @@
               <button id="order" class="icon-button" type="button" aria-label="Sort descending">↓</button>
             </div>
           </div>
-          <label id="monthly-search-container" class="release-search" hidden>
-            <span>Search artists or songs</span>
-            <input id="monthly-search" type="search" placeholder="Artist or song" autocomplete="off">
-          </label>
           <div id="releases" class="release-list"></div>
           <p id="release-message" class="message" role="status"></p>
         </section>

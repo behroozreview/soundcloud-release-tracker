@@ -96,8 +96,8 @@ h1 em { color: var(--orange); font-weight: 600; }
 .filters input, .filters select { height: 37px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; outline: none; background: var(--paper); color: #33332c; font-size: 11px; }
 .filters input { width: 140px; min-width: 0; }
 .filters select { min-width: 125px; }
-.release-search { display: grid; gap: 6px; width: min(100%, 360px); margin: 0 0 16px; color: var(--muted); font-size: 10px; }
-.release-search input { min-width: 0; height: 39px; padding: 0 11px; border: 1px solid var(--line); border-radius: 7px; outline: none; background: var(--paper); color: #33332c; font-size: 12px; }
+.release-search { flex: 0 1 190px; width: 190px; }
+.filters .release-search input { width: 100%; padding: 0 11px; font-size: 12px; }
 .release-search input:focus { border-color: var(--orange); box-shadow: 0 0 0 3px #f274451a; }
 .icon-button { width: 37px; height: 37px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); font-size: 17px; }
 .icon-button:hover { border-color: #bbb5a9; }
@@ -161,6 +161,10 @@ h1 em { color: var(--orange); font-weight: 600; }
 .login-form button:disabled { cursor: wait; opacity: .6; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); border: 0; }
 
+@media (max-width: 800px) {
+  .release-heading { align-items: flex-start; flex-direction: column; }
+}
+
 @media (max-width: 650px) {
   .shell { padding: 0 18px 28px; }
   .topbar { height: auto; min-height: 68px; flex-wrap: wrap; gap: 12px; padding: 12px 0; }
@@ -173,11 +177,11 @@ h1 em { color: var(--orange); font-weight: 600; }
   .inline-form button { align-self: flex-start; }
   .discovery-panel .section-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .discovery-item { flex-direction: column; }
-  .release-heading { align-items: flex-start; flex-direction: column; }
-  .filters { width: 100%; }
+  .filters { width: 100%; flex-wrap: wrap; }
   .filters label:first-child { flex: 1; }
   .filters input { width: 100%; }
   .filters select { min-width: 110px; }
+  .filters .release-search { order: 1; flex: 1 1 100%; width: 100%; }
   .release-card { grid-template-columns: 48px minmax(0, 1fr) auto; gap: 11px; padding: 13px 11px; }
   .leaderboard-card { grid-template-columns: 24px 48px minmax(0, 1fr) auto; gap: 8px; }
   .leaderboard-rank { font-size: 12px; }
