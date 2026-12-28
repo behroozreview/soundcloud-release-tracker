@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { setupNavigation } from "../public/navigation.js";
+import { readFileSync } from "node:fs";
 
 function fixture() {
   const handlers = {};
@@ -33,6 +34,14 @@ function fixture() {
 }
 
 describe("mobile navigation", () => {
+  it.each(["index.html", "stats.html", "admin.html"])("provides all three destinations in %s", (file) => {
+    const markup = readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8");
+    const menu = markup.match(/<nav id="main-navigation"[\s\S]*?<\/nav>/)?.[0];
+    expect(menu).toContain('href="/"');
+    expect(menu).toContain('href="/?view=monthly"');
+    expect(menu).toContain('href="/stats"');
+    expect(markup).toContain('aria-controls="main-navigation"');
+  });
   it("opens and closes with accessible state and Escape restores focus", () => {
     const f = fixture();
     expect(f.classes.has("navigation-ready")).toBe(true);
