@@ -224,6 +224,21 @@ describe("POST /api/artists", () => {
 });
 
 describe("GET /api/releases", () => {
+  it("returns only the requested release's play history in date order", async () => {
+    let boundId: unknown;
+    let query = "";
+    const snapshots = [{ snapshot_day: "2026-12-27", playback_count: 12, collected_at: "2026-12-27T09:00:00Z" }];
+    const db = { prepare: (sql: string) => {
+      query = sql;
+      return { bind: (id: string) => { boundId = id; return { all: async () => ({ results: snapshots }) }; } };
+    } } as unknown as D1Database;
+    const response = await worker.fetch(new Request("https://tracker.test/api/releases/track%3Asoundcloud%3Atracks%3A1/play-history"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    expect(response.status).toBe(200);
+    expect(boundId).toBe("track:soundcloud:tracks:1");
+    expect(query).toContain("ORDER BY snapshot_day ASC LIMIT 28");
+    expect(await response.json()).toEqual({ snapshots });
+  });
+
   it("returns collection track details alongside the album card", async () => {
     const album = {
       id: "playlist:soundcloud:playlists:5",
@@ -889,10 +904,15 @@ describe("scheduled artist sync", () => {
     const initialTime = Date.now();
     const tomorrow = new Date(initialTime + 24 * 60 * 60 * 1000).toISOString();
     const notifications = new Map<string, { message: string; sent: boolean }>();
+    const snapshots = new Map<string, unknown[]>();
     const notificationQueryBindings: unknown[][] = [];
     let cursor = "";
     const execute = (sql: string, bindings: unknown[]) => {
       if (sql.startsWith("INSERT INTO releases")) releaseIds.add(String(bindings[0]));
+      if (sql.startsWith("INSERT OR IGNORE INTO release_play_snapshots")) {
+        const key = `${bindings[0]}:${bindings[1]}`;
+        if (!snapshots.has(key)) snapshots.set(key, bindings);
+      }
       if (sql.startsWith("INSERT OR IGNORE INTO release_notifications")) {
         const id = String(bindings[0]);
         if (!notifications.has(id)) {
@@ -1000,6 +1020,20 @@ describe("scheduled artist sync", () => {
               playback_count: 99,
               created_at: new Date(Date.now() - 20 * 24 * 60 * 60 * 1000).toISOString(),
             },
+            {
+              urn: "soundcloud:tracks:27",
+              title: "Day 28 song",
+              permalink_url: "https://soundcloud.com/artist/day-28",
+              playback_count: 27,
+              created_at: new Date(initialTime - 27 * 24 * 60 * 60 * 1000).toISOString(),
+            },
+            {
+              urn: "soundcloud:tracks:28",
+              title: "Day 29 song",
+              permalink_url: "https://soundcloud.com/artist/day-29",
+              playback_count: 28,
+              created_at: new Date(initialTime - 28 * 24 * 60 * 60 * 1000).toISOString(),
+            },
           ],
         });
       }
@@ -1036,6 +1070,10 @@ describe("scheduled artist sync", () => {
     await worker.scheduled(controller, env, context);
     expect(telegramMessages).toHaveLength(1);
     expect(releaseIds.has("track:soundcloud:tracks:11")).toBe(true);
+    const initialDay = new Date(initialTime).toISOString().slice(0, 10);
+    expect(snapshots.has(`track:soundcloud:tracks:27:${initialDay}`)).toBe(true);
+    expect(snapshots.has(`track:soundcloud:tracks:28:${initialDay}`)).toBe(false);
+    expect(snapshots.has(`track:soundcloud:tracks:11:${initialDay}`)).toBe(false);
     vi.setSystemTime(initialTime + 24 * 60 * 60 * 1000);
     await worker.scheduled(controller, env, context);
 
@@ -1043,6 +1081,10 @@ describe("scheduled artist sync", () => {
     expect(releaseIds.has("track:soundcloud:tracks:10")).toBe(true);
     expect(notifications.size).toBe(2);
     const today = new Date().toISOString().slice(0, 10);
+    expect(snapshots.has(`${releaseId}:${initialDay}`)).toBe(true);
+    expect(snapshots.has(`${releaseId}:${today}`)).toBe(true);
+    expect(snapshots.has(`track:soundcloud:tracks:27:${today}`)).toBe(false);
+    expect(snapshots.has(`track:soundcloud:tracks:11:${today}`)).toBe(true);
     const cutoff = new Date(`${today}T00:00:00.000Z`);
     cutoff.setUTCDate(cutoff.getUTCDate() - 6);
     const previousDay = new Date(initialTime).toISOString().slice(0, 10);

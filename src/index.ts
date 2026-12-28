@@ -441,6 +441,16 @@ async function api(request: Request, env: Env): Promise<Response> {
     });
   }
 
+  const historyPath = url.pathname.match(/^\/api\/releases\/([^/]+)\/play-history$/);
+  if (request.method === "GET" && historyPath) {
+    const releaseId = decodeURIComponent(historyPath[1]);
+    const snapshots = await env.DB.prepare(
+      `SELECT snapshot_day, playback_count, collected_at FROM release_play_snapshots
+       WHERE release_id = ? ORDER BY snapshot_day ASC LIMIT 28`,
+    ).bind(releaseId).all<{ snapshot_day: string; playback_count: number; collected_at: string }>();
+    return json({ snapshots: snapshots.results });
+  }
+
   if (request.method === "GET" && url.pathname === "/api/leaderboard/status") {
     return json({ ready: await isLeaderboardReady(env) });
   }
@@ -531,8 +541,11 @@ async function saveReleases(
   notificationArtistName?: string,
 ): Promise<void> {
   const syncedAt = new Date().toISOString();
-  const notificationToday = new Date().toISOString().slice(0, 10);
+  const notificationToday = syncedAt.slice(0, 10);
   const notificationCutoff = notificationDateCutoff(notificationToday);
+  const historyCutoff = new Date(`${notificationToday}T00:00:00.000Z`);
+  historyCutoff.setUTCDate(historyCutoff.getUTCDate() - 27);
+  const earliestTrackedRelease = historyCutoff.toISOString().slice(0, 10);
   const batchSize = notificationArtistName ? 50 : 100;
   for (let start = 0; start < releases.length; start += batchSize) {
     const releaseBatch = releases.slice(start, start + batchSize);
@@ -566,6 +579,14 @@ async function saveReleases(
           syncedAt,
         );
       const insertStatements = [saveRelease];
+      if (notificationArtistName && release.release_date >= earliestTrackedRelease && release.release_date <= notificationToday) {
+        insertStatements.push(
+          db.prepare(
+            `INSERT OR IGNORE INTO release_play_snapshots (release_id, snapshot_day, playback_count, collected_at)
+             VALUES (?, ?, ?, ?)`,
+          ).bind(release.id, notificationToday, release.playback_count, syncedAt),
+        );
+      }
       if (
         notificationArtistName &&
         release.release_date >= notificationCutoff &&

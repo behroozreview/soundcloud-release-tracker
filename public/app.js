@@ -1,4 +1,5 @@
 import { cleanSoundCloudUrl } from "./soundcloud-url.js";
+import { renderPlayHistory } from "./play-history.js";
 
 const artistForm = document.querySelector("#artist-form");
 const artistList = document.querySelector("#artist-list");
@@ -160,6 +161,15 @@ async function loadReleases() {
           : "Album";
     meta.textContent = `${release.release_type === "album" ? collectionLabel : "Single"} · ${dateFormat.format(new Date(`${release.release_date}T00:00:00.000Z`))}${release.release_type === "album" ? ` · ${release.track_count} tracks` : ""}`;
     detail.append(titleRow, meta);
+    const historyButton = document.createElement("button");
+    historyButton.type = "button";
+    historyButton.className = "history-toggle";
+    historyButton.textContent = "View play history";
+    historyButton.setAttribute("aria-label", `View play history for ${release.title}`);
+    historyButton.setAttribute("aria-expanded", "false");
+    const historyId = `history-${release.id}`;
+    historyButton.setAttribute("aria-controls", historyId);
+    detail.append(historyButton);
     const plays = document.createElement("div");
     plays.className = "plays";
     const count = document.createElement("strong");
@@ -168,6 +178,33 @@ async function loadReleases() {
     label.textContent = release.release_type === "album" ? "combined plays" : "plays";
     plays.append(count, label);
     card.append(cover, detail, plays);
+    const history = document.createElement("div");
+    history.className = "play-history";
+    history.id = historyId;
+    history.hidden = true;
+    card.append(history);
+    let historyLoaded = false;
+    async function toggleHistory() {
+      const expanded = historyButton.getAttribute("aria-expanded") !== "true";
+      historyButton.setAttribute("aria-expanded", String(expanded));
+      historyButton.textContent = expanded ? "Hide play history" : "View play history";
+      historyButton.setAttribute("aria-label", `${expanded ? "Hide" : "View"} play history for ${release.title}`);
+      history.hidden = !expanded;
+      if (!expanded || historyLoaded) return;
+      history.textContent = "Loading play history…";
+      try {
+        const data = await api(`/api/releases/${encodeURIComponent(release.id)}/play-history`);
+        renderPlayHistory(history, data.snapshots);
+        historyLoaded = true;
+      } catch {
+        history.textContent = "Could not load play history. Close and reopen to try again.";
+      }
+    }
+    historyButton.addEventListener("click", toggleHistory);
+    card.addEventListener("click", (event) => {
+      if (event.target.closest("a, button, .play-history, .track-list")) return;
+      toggleHistory();
+    });
     if (release.release_type === "album" && release.tracks?.length) {
       const tracks = document.createElement("div");
       tracks.className = "track-list";
