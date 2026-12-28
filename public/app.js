@@ -5,6 +5,7 @@ const artistForm = document.querySelector("#artist-form");
 const artistList = document.querySelector("#artist-list");
 const artistCount = document.querySelector("#artist-count");
 const releaseList = document.querySelector("#releases");
+const monthlyView = new URLSearchParams(window.location.search).get("view") === "monthly";
 let sortOrder = "desc";
 
 function setMessage(element, text, isError = false) {
@@ -32,8 +33,17 @@ function mondayFor(date) {
   return monday.toISOString().slice(0, 10);
 }
 
-function setCurrentWeek() {
-  document.querySelector("#week").value = mondayFor(new Date().toISOString().slice(0, 10));
+function setCurrentPeriod() {
+  const today = new Date().toISOString().slice(0, 10);
+  const input = document.querySelector("#week");
+  input.type = monthlyView ? "month" : "date";
+  input.value = monthlyView ? today.slice(0, 7) : mondayFor(today);
+  document.querySelector("#period-label").textContent = monthlyView ? "Month" : "Week of";
+  document.querySelector("#period-heading").textContent = monthlyView ? "MONTHLY RELEASES" : "WEEKLY RELEASES";
+  document.querySelectorAll("[data-view]").forEach((link) => {
+    if (link.dataset.view === (monthlyView ? "monthly" : "weekly")) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
 }
 
 async function loadArtists() {
@@ -82,21 +92,26 @@ async function loadArtists() {
 }
 
 async function loadReleases() {
-  const week = document.querySelector("#week").value;
+  const period = document.querySelector("#week").value;
   const sort = document.querySelector("#sort").value;
   const data = await api(
-    `/api/releases?week=${encodeURIComponent(week)}&sort=${sort}&order=${sortOrder}`,
+    `/api/releases?${monthlyView ? "month" : "week"}=${encodeURIComponent(period)}&sort=${sort}&order=${sortOrder}`,
   );
-  const end = new Date(`${data.week_start}T00:00:00.000Z`);
-  end.setUTCDate(end.getUTCDate() + 6);
   const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-  document.querySelector("#week-caption").textContent =
-    `${dateFormat.format(new Date(`${data.week_start}T00:00:00.000Z`))} – ${dateFormat.format(end)}`;
+  if (monthlyView) {
+    document.querySelector("#week-caption").textContent = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${data.month_start}T00:00:00.000Z`));
+  } else {
+    const end = new Date(`${data.week_start}T00:00:00.000Z`);
+    end.setUTCDate(end.getUTCDate() + 6);
+    document.querySelector("#week-caption").textContent = `${dateFormat.format(new Date(`${data.week_start}T00:00:00.000Z`))} – ${dateFormat.format(end)}`;
+  }
   releaseList.replaceChildren();
   if (data.releases.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    empty.innerHTML = '<span class="empty-icon" aria-hidden="true">♫</span><h3>A quiet week</h3><p>No releases found for this week. Try another week or add an artist.</p>';
+    empty.innerHTML = monthlyView
+      ? '<span class="empty-icon" aria-hidden="true">♫</span><h3>A quiet month</h3><p>No releases found for this month. Try another month or add an artist.</p>'
+      : '<span class="empty-icon" aria-hidden="true">♫</span><h3>A quiet week</h3><p>No releases found for this week. Try another week or add an artist.</p>';
     releaseList.append(empty);
     return;
   }
@@ -316,7 +331,7 @@ document.querySelector("#order").addEventListener("click", (event) => {
   loadReleases();
 });
 
-setCurrentWeek();
+setCurrentPeriod();
 document.addEventListener("artists:changed", () => {
   refreshDashboard().catch((error) => setMessage(document.querySelector("#artist-message"), error.message, true));
 });

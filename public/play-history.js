@@ -1,6 +1,7 @@
 const svgNamespace = "http://www.w3.org/2000/svg";
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const countFormat = new Intl.NumberFormat();
+const axisCountFormat = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 
 function svgElement(name, attributes = {}) {
   const element = document.createElementNS(svgNamespace, name);
@@ -12,7 +13,7 @@ export function renderPlayHistory(container, snapshots) {
   container.replaceChildren();
   const heading = document.createElement("p");
   heading.className = "history-heading";
-  heading.textContent = "Play history · first 28 days";
+  heading.textContent = "Play history";
   container.append(heading);
 
   if (!snapshots.length) {
@@ -23,17 +24,19 @@ export function renderPlayHistory(container, snapshots) {
     return;
   }
 
-  const formatDay = (day) => dayFormat.format(new Date(`${day}T00:00:00Z`));
+  const spansYears = snapshots[0].snapshot_day.slice(0, 4) !== snapshots.at(-1).snapshot_day.slice(0, 4);
+  const displayFormat = spansYears ? new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : dayFormat;
+  const formatDay = (day) => displayFormat.format(new Date(`${day}T00:00:00Z`));
   const note = document.createElement("p");
   note.className = "history-note";
   note.textContent = snapshots.length === 1
-    ? "One daily snapshot recorded. A line will appear after the next recorded day."
-    : "Cumulative plays at each recorded daily snapshot; gaps indicate days without a snapshot.";
+    ? "One snapshot recorded. A line will appear after the next recorded scan."
+    : "Cumulative plays when scanned. Dashed lines connect historical snapshots; daily gaps are left blank.";
   container.append(note);
 
   if (snapshots.length > 1) {
-    const svg = svgElement("svg", { viewBox: "0 0 640 190", class: "history-chart", role: "img", "aria-label": `Play count history from ${formatDay(snapshots[0].snapshot_day)} to ${formatDay(snapshots.at(-1).snapshot_day)}. See daily play counts below for details.` });
-    const left = 66, right = 624, top = 14, bottom = 148;
+    const svg = svgElement("svg", { viewBox: "0 0 360 180", class: "history-chart", role: "img", "aria-label": `Play count history from ${formatDay(snapshots[0].snapshot_day)} to ${formatDay(snapshots.at(-1).snapshot_day)}. See recorded play counts below for details.` });
+    const left = 48, right = 348, top = 14, bottom = 142;
     const start = Date.parse(`${snapshots[0].snapshot_day}T00:00:00Z`);
     const end = Date.parse(`${snapshots.at(-1).snapshot_day}T00:00:00Z`);
     const max = Math.max(1, ...snapshots.map((point) => point.playback_count));
@@ -42,14 +45,15 @@ export function renderPlayHistory(container, snapshots) {
     for (const [value, position] of [[max, top], [0, bottom]]) {
       svg.append(svgElement("line", { x1: left, y1: position, x2: right, y2: position, class: "history-grid" }));
       const label = svgElement("text", { x: left - 8, y: position + 4, "text-anchor": "end", class: "history-axis" });
-      label.textContent = countFormat.format(value);
+      label.textContent = axisCountFormat.format(value);
       svg.append(label);
     }
-    // Break the line across missing UTC days rather than implying measurements exist.
+    // Historical points are connected with a dashed line; missing daily points remain gaps.
     for (let i = 1; i < snapshots.length; i++) {
       const previous = snapshots[i - 1], current = snapshots[i];
-      if (Date.parse(`${current.snapshot_day}T00:00:00Z`) - Date.parse(`${previous.snapshot_day}T00:00:00Z`) === 86_400_000) {
-        svg.append(svgElement("line", { x1: x(previous), y1: y(previous), x2: x(current), y2: y(current), class: "history-line" }));
+      const historical = previous.sample_type === "historical" || current.sample_type === "historical";
+      if (historical || Date.parse(`${current.snapshot_day}T00:00:00Z`) - Date.parse(`${previous.snapshot_day}T00:00:00Z`) === 86_400_000) {
+        svg.append(svgElement("line", { x1: x(previous), y1: y(previous), x2: x(current), y2: y(current), class: historical ? "history-line history-line-historical" : "history-line" }));
       }
     }
     for (const point of snapshots) {
@@ -60,7 +64,7 @@ export function renderPlayHistory(container, snapshots) {
       svg.append(circle);
     }
     for (const [point, anchor] of [[snapshots[0], "start"], [snapshots.at(-1), "end"]]) {
-      const label = svgElement("text", { x: x(point), y: 174, "text-anchor": anchor, class: "history-axis" });
+      const label = svgElement("text", { x: x(point), y: 166, "text-anchor": anchor, class: "history-axis" });
       label.textContent = formatDay(point.snapshot_day);
       svg.append(label);
     }
@@ -70,7 +74,7 @@ export function renderPlayHistory(container, snapshots) {
   const details = document.createElement("details");
   details.className = "history-details";
   const summary = document.createElement("summary");
-  summary.textContent = "Daily play counts";
+  summary.textContent = "Recorded play counts";
   const list = document.createElement("ul");
   for (const point of snapshots) {
     const item = document.createElement("li");

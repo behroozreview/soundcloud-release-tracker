@@ -235,8 +235,26 @@ describe("GET /api/releases", () => {
     const response = await worker.fetch(new Request("https://tracker.test/api/releases/track%3Asoundcloud%3Atracks%3A1/play-history"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
     expect(response.status).toBe(200);
     expect(boundId).toBe("track:soundcloud:tracks:1");
-    expect(query).toContain("ORDER BY snapshot_day ASC LIMIT 28");
+    expect(query).toContain("ORDER BY snapshot_day ASC");
+    expect(query).toContain("sample_type");
     expect(await response.json()).toEqual({ snapshots });
+  });
+
+  it.each([
+    ["2024-02", "2024-02-01", "2024-03-01"],
+    ["2026-12", "2026-12-01", "2027-01-01"],
+  ])("queries the complete calendar month %s", async (month, start, end) => {
+    let bounds: unknown[] = [];
+    const db = { prepare: () => ({ bind: (...values: unknown[]) => { bounds = values; return { all: async () => ({ results: [] }) }; } }) } as unknown as D1Database;
+    const response = await worker.fetch(new Request(`https://tracker.test/api/releases?month=${month}`), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    expect(response.status).toBe(200);
+    expect(bounds).toEqual([start, end]);
+    expect(await response.json()).toEqual({ month_start: start, releases: [] });
+  });
+
+  it.each(["2026-13", "2026-00", "2026-2", "0000-01", "9999-12"])("rejects invalid month %s", async (month) => {
+    const response = await worker.fetch(new Request(`https://tracker.test/api/releases?month=${month}`), {} as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    expect(response.status).toBe(400);
   });
 
   it("returns collection track details alongside the album card", async () => {
@@ -697,6 +715,7 @@ describe("scheduled artist sync", () => {
     const state = new Map<string, string>();
     const requestedUrls: URL[] = [];
     const deletedReleases: unknown[][] = [];
+    const historySnapshots: unknown[][] = [];
     let failResolve = true;
     const db = {
       prepare: (sql: string) => {
@@ -724,6 +743,7 @@ describe("scheduled artist sync", () => {
             return { results: [] };
           },
           run: async () => {
+            if (sql.startsWith("INSERT OR IGNORE INTO release_play_snapshots")) historySnapshots.push(statement.bindings);
             if (sql.startsWith("DELETE FROM releases WHERE id = ?")) {
               deletedReleases.push(statement.bindings);
             }
@@ -763,7 +783,14 @@ describe("scheduled artist sync", () => {
           followers_count: 101,
         });
       }
-      if (url.pathname === "/users/123/tracks" || url.pathname === "/users/123/playlists") {
+      if (url.pathname === "/users/123/tracks") {
+        return Response.json({ collection: [
+          { urn: "soundcloud:tracks:old", title: "Older", permalink_url: "https://soundcloud.com/artist/older", created_at: new Date(Date.now() - 400 * 86_400_000).toISOString(), playback_count: 100 },
+          { urn: "soundcloud:tracks:recent", title: "Recent", permalink_url: "https://soundcloud.com/artist/recent", created_at: new Date(Date.now() - 10 * 86_400_000).toISOString(), playback_count: 10 },
+          { urn: "soundcloud:tracks:ancient", title: "Ancient", permalink_url: "https://soundcloud.com/artist/ancient", created_at: new Date(Date.now() - 4000 * 86_400_000).toISOString(), playback_count: 500 },
+        ] });
+      }
+      if (url.pathname === "/users/123/playlists") {
         return Response.json({ collection: [] });
       }
       throw new Error(`Unexpected SoundCloud request: ${url}`);
@@ -804,6 +831,9 @@ describe("scheduled artist sync", () => {
     expect(state.get("historical_scan_active")).toBe("0");
     expect(state.get("historical_scan_next_at")).toBeDefined();
     expect(state.get("historical_scan_completed_at")).toBeDefined();
+    expect(historySnapshots).toHaveLength(1);
+    expect(historySnapshots[0][0]).toBe("track:soundcloud:tracks:old");
+    expect(historySnapshots[0][2]).toBe(100);
     expect(deletedReleases).toEqual([["track:removed", artist.id, "2026-01-01"]]);
   }, 15_000);
 

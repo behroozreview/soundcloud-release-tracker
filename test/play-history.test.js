@@ -15,8 +15,20 @@ describe("play history chart", () => {
     vi.stubGlobal("document", { createElement: (name) => new Element(name), createElementNS: (_, name) => new Element(name) });
     const container = new Element("div");
     renderPlayHistory(container, [{ snapshot_day: "2026-12-28", playback_count: 7 }]);
-    expect(container.children.some((item) => item.textContent.includes("One daily snapshot"))).toBe(true);
+    expect(container.children.some((item) => item.textContent.includes("One snapshot"))).toBe(true);
     expect(container.children.some((item) => item.name === "svg")).toBe(false);
+  });
+
+  it("connects historical snapshots with dashed lines", () => {
+    vi.stubGlobal("document", { createElement: (name) => new Element(name), createElementNS: (_, name) => new Element(name) });
+    const container = new Element("div");
+    renderPlayHistory(container, [
+      { snapshot_day: "2026-12-01", playback_count: 10, sample_type: "historical" },
+      { snapshot_day: "2027-01-02", playback_count: 50, sample_type: "historical" },
+    ]);
+    const chart = container.children.find((item) => item.name === "svg");
+    expect(chart.children.filter((item) => item.attributes.class === "history-line history-line-historical")).toHaveLength(1);
+    expect(container.children.find((item) => item.name === "p" && item.textContent.includes("Dashed"))).toBeDefined();
   });
 
   it("breaks the line at missing days and provides an accessible count list", () => {

@@ -390,9 +390,14 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
   if (request.method === "GET" && url.pathname === "/api/releases") {
-    const weekStart = getWeekStart(url.searchParams.get("week"));
-    const weekEnd = new Date(`${weekStart}T00:00:00.000Z`);
-    weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
+    const month = url.searchParams.get("month");
+    if (month !== null && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month.startsWith("0000") || month.startsWith("9999"))) {
+      throw new HttpError("Choose a valid month.", 400);
+    }
+    const periodStart = month === null ? getWeekStart(url.searchParams.get("week")) : `${month}-01`;
+    const periodEnd = new Date(`${periodStart}T00:00:00.000Z`);
+    if (month === null) periodEnd.setUTCDate(periodEnd.getUTCDate() + 7);
+    else periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
     const sort = SORT_COLUMNS[url.searchParams.get("sort") ?? "release_date"];
     const direction = url.searchParams.get("order") === "asc" ? "ASC" : "DESC";
     const releases = await env.DB.prepare(
@@ -403,7 +408,7 @@ async function api(request: Request, env: Env): Promise<Response> {
        WHERE r.release_date >= ? AND r.release_date < ?
        ORDER BY ${sort} ${direction}, r.title COLLATE NOCASE ASC`,
     )
-      .bind(weekStart, weekEnd.toISOString().slice(0, 10))
+      .bind(periodStart, periodEnd.toISOString().slice(0, 10))
       .all<ReleaseRow>();
     const albumIds = releases.results
       .filter((release) => release.release_type === "album")
@@ -432,7 +437,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     }
 
     return json({
-      week_start: weekStart,
+      ...(month === null ? { week_start: periodStart } : { month_start: periodStart }),
       releases: releases.results.map((release) =>
         release.release_type === "album"
           ? { ...release, tracks: tracksByRelease.get(release.id) ?? [] }
@@ -445,9 +450,9 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (request.method === "GET" && historyPath) {
     const releaseId = decodeURIComponent(historyPath[1]);
     const snapshots = await env.DB.prepare(
-      `SELECT snapshot_day, playback_count, collected_at FROM release_play_snapshots
-       WHERE release_id = ? ORDER BY snapshot_day ASC LIMIT 28`,
-    ).bind(releaseId).all<{ snapshot_day: string; playback_count: number; collected_at: string }>();
+      `SELECT snapshot_day, playback_count, collected_at, sample_type FROM release_play_snapshots
+       WHERE release_id = ? ORDER BY snapshot_day ASC`,
+    ).bind(releaseId).all<{ snapshot_day: string; playback_count: number; collected_at: string; sample_type: string }>();
     return json({ snapshots: snapshots.results });
   }
 
@@ -539,6 +544,7 @@ async function saveReleases(
   db: D1Database,
   releases: ReleaseRecord[],
   notificationArtistName?: string,
+  recordHistoricalSnapshots = false,
 ): Promise<void> {
   const syncedAt = new Date().toISOString();
   const notificationToday = syncedAt.slice(0, 10);
@@ -546,7 +552,10 @@ async function saveReleases(
   const historyCutoff = new Date(`${notificationToday}T00:00:00.000Z`);
   historyCutoff.setUTCDate(historyCutoff.getUTCDate() - 27);
   const earliestTrackedRelease = historyCutoff.toISOString().slice(0, 10);
-  const batchSize = notificationArtistName ? 50 : 100;
+  const historicalCutoff = new Date(`${notificationToday}T00:00:00.000Z`);
+  historicalCutoff.setUTCFullYear(historicalCutoff.getUTCFullYear() - 10);
+  const earliestHistoricalRelease = historicalCutoff.toISOString().slice(0, 10);
+  const batchSize = notificationArtistName || recordHistoricalSnapshots ? 50 : 100;
   for (let start = 0; start < releases.length; start += batchSize) {
     const releaseBatch = releases.slice(start, start + batchSize);
     const statements = releaseBatch.flatMap((release) => {
@@ -584,6 +593,14 @@ async function saveReleases(
           db.prepare(
             `INSERT OR IGNORE INTO release_play_snapshots (release_id, snapshot_day, playback_count, collected_at)
              VALUES (?, ?, ?, ?)`,
+          ).bind(release.id, notificationToday, release.playback_count, syncedAt),
+        );
+      }
+      if (recordHistoricalSnapshots && release.release_date >= earliestHistoricalRelease && release.release_date < earliestTrackedRelease) {
+        insertStatements.push(
+          db.prepare(
+            `INSERT OR IGNORE INTO release_play_snapshots (release_id, snapshot_day, playback_count, collected_at, sample_type)
+             VALUES (?, ?, ?, ?, 'historical')`,
           ).bind(release.id, notificationToday, release.playback_count, syncedAt),
         );
       }
@@ -973,7 +990,7 @@ async function syncHistoricalArtist(env: Env): Promise<"progress" | "complete" |
           requireComplete: true,
         })
       ).map((release) => ({ ...release, artist_id: artist.id }));
-      await saveReleases(env.DB, releases);
+      await saveReleases(env.DB, releases, undefined, true);
       const currentIds = new Set(releases.map((release) => release.id));
       const obsolete = previousReleases.results.filter((release) => !currentIds.has(release.id));
       for (let start = 0; start < obsolete.length; start += 100) {

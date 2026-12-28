@@ -16,7 +16,8 @@
           <span>Rap Radar</span>
         </a>
         <nav class="main-nav" aria-label="Main navigation">
-          <a class="nav-link" href="/" aria-current="page">Weekly</a>
+          <a class="nav-link" href="/" data-view="weekly" aria-current="page">Weekly</a>
+          <a class="nav-link" href="/?view=monthly" data-view="monthly">Monthly</a>
           <a class="nav-link" href="/stats" data-leaderboard-nav hidden>Statistics</a>
         </nav>
         <div class="topbar-actions">
@@ -26,7 +27,7 @@
 
       <section class="intro">
         <h1 class="radar-title">Your Iranian Rap <span class="radar-accent">Radar</span></h1>
-        <p class="lede">Follow artists and keep an eye on their singles and albums, week by week.</p>
+        <p class="lede">Follow artists and explore their singles and albums by week or month.</p>
         <p class="monitored-count"><span id="artist-count" data-label="monitored profile">0 monitored profiles</span></p>
       </section>
 
@@ -34,13 +35,13 @@
         <section class="releases-section">
           <div class="section-heading release-heading">
             <div>
-              <p class="eyebrow">WEEKLY RELEASES</p>
+              <p class="eyebrow" id="period-heading">WEEKLY RELEASES</p>
               <h2>What’s new</h2>
               <p id="week-caption" class="muted"></p>
             </div>
             <div class="filters">
               <label>
-                <span>Week of</span>
+                <span id="period-label">Week of</span>
                 <input id="week" type="date">
               </label>
               <label>
