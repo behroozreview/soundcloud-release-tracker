@@ -1,4 +1,4 @@
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const LEASE_MS = 2 * 60 * 1000;
 const PREFIX = "statistics_cache:v1:";
 

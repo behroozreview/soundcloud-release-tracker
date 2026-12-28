@@ -34,7 +34,7 @@ function database() {
 afterEach(() => vi.useRealTimers());
 
 describe("statistics snapshots", () => {
-  it("reuses snapshots and refreshes them after 24 hours", async () => {
+  it("reuses snapshots for seven days and refreshes them at expiry", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-27T00:00:00Z"));
     const { db } = database();
@@ -42,7 +42,10 @@ describe("statistics snapshots", () => {
     const first = await cachedStatistics(db, "years", calculate);
     expect(await cachedStatistics(db, "years", calculate)).toEqual(first);
     expect(calculate).toHaveBeenCalledTimes(1);
-    vi.setSystemTime(new Date("2026-12-28T00:00:00Z"));
+    vi.setSystemTime(new Date("2027-01-02T23:59:59Z"));
+    expect(await cachedStatistics(db, "years", calculate)).toEqual(first);
+    expect(calculate).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(new Date("2027-01-03T00:00:00Z"));
     expect((await cachedStatistics(db, "years", calculate)).updatedAt).toBeGreaterThan(first.updatedAt);
     expect(calculate).toHaveBeenCalledTimes(2);
   });
@@ -52,7 +55,7 @@ describe("statistics snapshots", () => {
     vi.setSystemTime(new Date("2026-12-27T00:00:00Z"));
     const { db } = database();
     const first = await cachedStatistics(db, "songs:all", async () => ["old"]);
-    vi.setSystemTime(new Date("2026-12-28T00:00:00Z"));
+    vi.setSystemTime(new Date("2027-01-03T00:00:00Z"));
     let finish!: (value: string[]) => void;
     const pending = cachedStatistics(db, "songs:all", () => new Promise<string[]>((resolve) => { finish = resolve; }));
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
