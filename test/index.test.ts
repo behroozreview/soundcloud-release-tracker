@@ -362,7 +362,7 @@ describe("GET /api/leaderboard", () => {
           },
           all: async () => {
             queries.push({ sql, bindings: statement.bindings });
-            if (sql.includes("SELECT DISTINCT")) {
+            if (sql.includes("WITH RECURSIVE years")) {
               return { results: [{ year: "2107" }, { year: "2024" }, { year: "2023" }, { year: "1392" }, { year: "oops" }] };
             }
             return { results: sql.includes("LIMIT 30") ? songRows.slice(0, 30) : songRows };
@@ -388,10 +388,8 @@ describe("GET /api/leaderboard", () => {
     expect(data.years).toEqual(["2024", "2023"]);
     expect(data.songs).toHaveLength(30);
     expect(data.songs[0].playback_count).toBe(1000);
-    expect(queries[1].bindings).toEqual(["2024-01-01", "2025-01-01"]);
-    expect(queries[1].sql).toContain("rt.playback_count");
-    expect(queries[1].sql).toContain("COALESCE(rt.release_date, r.release_date)");
-    expect(queries[1].sql).toContain("date_known DESC, release_date ASC");
+    expect(queries[1].bindings).toEqual(["2024", "2024-01-01", "2025-01-01"]);
+    expect(queries[1].sql).toContain("FROM canonical_songs s");
     expect(queries[1].sql).toContain("LIMIT 30");
     expect(queries[1].sql).not.toContain("SUM(");
     const cachedResponse = await worker.fetch(new Request("https://tracker.test/api/leaderboard?year=2024"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);

@@ -63,27 +63,6 @@ const SORT_COLUMNS: Record<string, string> = {
   title: "r.title COLLATE NOCASE",
   playback_count: "r.playback_count",
 };
-const SONG_CANDIDATES_CTE = `WITH song_candidates AS (
-  SELECT SUBSTR(r.id, 7) AS track_id, r.artist_id, r.title, r.permalink_url,
-         r.artwork_url, r.release_date, r.playback_count, r.id AS release_id, 1 AS date_known
-  FROM releases r
-  WHERE r.release_type = 'single'
-  UNION ALL
-  SELECT rt.track_id, r.artist_id, rt.title, rt.permalink_url,
-         r.artwork_url, COALESCE(rt.release_date, r.release_date) AS release_date,
-         rt.playback_count, r.id AS release_id, rt.release_date IS NOT NULL AS date_known
-  FROM release_tracks rt
-  JOIN releases r ON r.id = rt.release_id
-), songs AS (
-  SELECT track_id, artist_id, title, permalink_url, artwork_url,
-         release_date, playback_count,
-         ROW_NUMBER() OVER (
-           PARTITION BY track_id
-           ORDER BY date_known DESC, release_date ASC,
-                    CASE WHEN release_id LIKE 'playlist:%' THEN 0 ELSE 1 END, release_id
-         ) AS duplicate_rank
-  FROM song_candidates
-)`;
 const MAX_BATCH_PROFILES = 7;
 const SYNC_BATCH_SIZE = 7;
 const MINIMUM_FOLLOWERS = 100;
@@ -473,11 +452,13 @@ async function api(request: Request, env: Env): Promise<Response> {
     }
     const years = await cachedStatistics(env.DB, "years", async () => {
       const result = await env.DB.prepare(
-        `${SONG_CANDIDATES_CTE}
-         SELECT DISTINCT SUBSTR(s.release_date, 1, 4) AS year
-         FROM songs s
-         WHERE s.duplicate_rank = 1
-         ORDER BY year DESC`,
+        `WITH RECURSIVE years(year) AS (
+           SELECT MIN(SUBSTR(release_date, 1, 4)) FROM canonical_songs
+           UNION ALL
+           SELECT (SELECT MIN(SUBSTR(release_date, 1, 4)) FROM canonical_songs
+                   WHERE SUBSTR(release_date, 1, 4) > years.year)
+           FROM years WHERE year IS NOT NULL
+         ) SELECT year FROM years WHERE year IS NOT NULL ORDER BY year DESC`,
       ).all<{ year: string }>();
       return result.results.map((item) => item.year);
     });
@@ -485,19 +466,18 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (year !== null && !validYears.includes(year)) {
       return json({ year, years: validYears, songs: [], updated_at: new Date(years.updatedAt).toISOString() });
     }
-    const yearFilter = year === null ? "" : "AND s.release_date >= ? AND s.release_date < ?";
-    const query = `${SONG_CANDIDATES_CTE}
-      SELECT s.track_id AS id, s.artist_id, s.title, s.permalink_url, s.artwork_url,
+    const yearFilter = year === null ? "" : "AND SUBSTR(s.release_date, 1, 4) = ? AND s.release_date >= ? AND s.release_date < ?";
+    const query = `SELECT s.track_id AS id, s.artist_id, s.title, s.permalink_url, s.artwork_url,
              s.release_date, s.playback_count, a.name AS artist_name,
              a.permalink_url AS artist_url
-      FROM songs s JOIN artists a ON a.id = s.artist_id
-      WHERE s.duplicate_rank = 1 ${yearFilter}
+      FROM canonical_songs s JOIN artists a ON a.id = s.artist_id
+      WHERE 1 = 1 ${yearFilter}
       ORDER BY s.playback_count DESC, s.release_date DESC,
                a.name COLLATE NOCASE ASC, s.title COLLATE NOCASE ASC
       LIMIT 30`;
     const songs = await cachedStatistics(env.DB, `songs:${year ?? "all"}`, async () => {
       const statement = env.DB.prepare(query);
-      const result = year === null ? await statement.all() : await statement.bind(`${year}-01-01`, `${Number(year) + 1}-01-01`).all();
+      const result = year === null ? await statement.all() : await statement.bind(year, `${year}-01-01`, `${Number(year) + 1}-01-01`).all();
       return result.results;
     });
     return json({ year, years: validYears, songs: songs.value, updated_at: new Date(songs.updatedAt).toISOString() });

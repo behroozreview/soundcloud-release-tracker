@@ -22,6 +22,8 @@ The app uses SoundCloud's official API and its OAuth 2.1 client-credentials flow
 
 Play counts are the current public totals returned by SoundCloud, not a measurement of plays gained during the week. An album, EP, or mixtape's displayed weekly-card play count is the sum of the public counts for its tracks, and its expandable card lists each track with its current count. Leaderboards rank each song individually, including tracks from collections; they never rank a collection's combined plays. All-time ranks current cumulative counts, while year views filter songs by their own release date, using their upload/creation date when no explicit date is available. If no track date is available, the collection date is used. Existing collection tracks gain their own dates as catalog scans refresh them. Collection detection uses SoundCloud playlist types `album`, `compilation`, and `ep`, plus multi-track playlists explicitly titled as mixtapes; standalone tracks included in a collection are excluded when its track list is available.
 
+Leaderboard queries use an indexed canonical-song table maintained by database triggers as releases and collection tracks change. The migration backfills this table from the existing catalog using the same duplicate-selection rules as the original query. Statistics results remain shared snapshots cached for seven days; the materialized table adds database storage and write work during catalog updates.
+
 ## Local development
 
 Requirements: Node.js 20+ and npm.
