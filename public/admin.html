@@ -20,7 +20,6 @@
         </button>
         <nav id="main-navigation" class="main-nav" aria-label="Main navigation">
           <a class="nav-link" href="/">Weekly</a>
-          <a class="nav-link" href="/?view=monthly">Monthly</a>
           <a class="nav-link" href="/stats" data-leaderboard-nav hidden>Statistics</a>
         </nav>
         <div class="topbar-actions">
@@ -83,6 +82,10 @@
               <p class="eyebrow" id="period-heading">WEEKLY RELEASES</p>
               <h2>What’s new</h2>
               <p id="week-caption" class="muted"></p>
+              <div class="period-toggle" role="group" aria-label="Release period">
+                <a href="/admin" data-view="weekly" aria-current="page">Weekly</a>
+                <a href="/admin?view=monthly" data-view="monthly">Monthly</a>
+              </div>
             </div>
             <div class="filters">
               <label>

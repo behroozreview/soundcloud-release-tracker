@@ -34,13 +34,19 @@ function fixture() {
 }
 
 describe("mobile navigation", () => {
-  it.each(["index.html", "stats.html", "admin.html"])("provides all three destinations in %s", (file) => {
+  it.each(["index.html", "stats.html", "admin.html"])("provides release and statistics destinations in %s", (file) => {
     const markup = readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8");
     const menu = markup.match(/<nav id="main-navigation"[\s\S]*?<\/nav>/)?.[0];
     expect(menu).toContain('href="/"');
-    expect(menu).toContain('href="/?view=monthly"');
+    expect(menu).not.toContain('view=monthly');
     expect(menu).toContain('href="/stats"');
     expect(markup).toContain('aria-controls="main-navigation"');
+  });
+  it.each(["index.html", "admin.html"])("provides a release-period toggle in %s", (file) => {
+    const markup = readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8");
+    const toggle = markup.match(/<div class="period-toggle"[\s\S]*?<\/div>/)?.[0];
+    expect(toggle).toContain('data-view="weekly"');
+    expect(toggle).toContain('data-view="monthly"');
   });
   it("opens and closes with accessible state and Escape restores focus", () => {
     const f = fixture();
