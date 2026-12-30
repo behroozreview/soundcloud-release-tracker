@@ -3,6 +3,7 @@ import { renderPlayHistory } from "./play-history.js";
 import { matchesRelease, normalizeSearch } from "./release-search.js";
 import "./navigation.js";
 import { setupPeriodNavigation } from "./period-navigation.js";
+import { periodForView } from "./period-selection.js";
 
 const artistForm = document.querySelector("#artist-form");
 const artistList = document.querySelector("#artist-list");
@@ -11,6 +12,7 @@ const releaseList = document.querySelector("#releases");
 let monthlyView = new URLSearchParams(window.location.search).get("view") === "monthly";
 const monthlySearch = document.querySelector("#monthly-search");
 let sortOrder = "desc";
+const selectedPeriods = { weekly: "", monthly: "" };
 
 function setMessage(element, text, isError = false) {
   if (!element) return;
@@ -31,19 +33,13 @@ async function api(path, options = {}) {
   return result;
 }
 
-function mondayFor(date) {
-  const monday = new Date(`${date}T00:00:00.000Z`);
-  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
-  return monday.toISOString().slice(0, 10);
-}
-
 function setCurrentPeriod() {
   const today = new Date().toISOString().slice(0, 10);
   const input = document.querySelector("#week");
   const previous = input.value;
-  const anchor = previous ? (previous.length === 7 ? `${previous}-01` : previous) : today;
+  const view = monthlyView ? "monthly" : "weekly";
   input.type = monthlyView ? "month" : "date";
-  input.value = monthlyView ? anchor.slice(0, 7) : mondayFor(anchor);
+  input.value = periodForView(view, previous, selectedPeriods[view], today);
   document.querySelector("#period-label").textContent = monthlyView ? "Month" : "Week of";
   document.querySelector("#period-heading").textContent = monthlyView ? "MONTHLY RELEASES" : "WEEKLY RELEASES";
   document.querySelector("#monthly-search-container").hidden = !monthlyView;
@@ -380,6 +376,7 @@ document.querySelector("#order").addEventListener("click", (event) => {
 
 setCurrentPeriod();
 setupPeriodNavigation(document, window, (view) => {
+  selectedPeriods[monthlyView ? "monthly" : "weekly"] = document.querySelector("#week").value;
   monthlyView = view === "monthly";
   setCurrentPeriod();
   loadedReleases = [];
