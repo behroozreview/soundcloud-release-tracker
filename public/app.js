@@ -43,7 +43,6 @@ function setCurrentPeriod() {
   input.type = monthlyView ? "month" : "date";
   input.value = periodForView(view, previous, selectedPeriods[view], today);
   document.querySelector("#period-label").textContent = monthlyView ? "Month" : "Week of";
-  document.querySelector("#period-heading").textContent = monthlyView ? "MONTHLY RELEASES" : "WEEKLY RELEASES";
   document.querySelector("#monthly-search-container").hidden = !monthlyView;
   document.querySelectorAll("[data-view]").forEach((link) => {
     if (link.dataset.view === (monthlyView ? "monthly" : "weekly")) link.setAttribute("aria-current", "page");
