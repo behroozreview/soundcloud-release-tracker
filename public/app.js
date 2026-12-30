@@ -2,12 +2,13 @@ import { cleanSoundCloudUrl } from "./soundcloud-url.js";
 import { renderPlayHistory } from "./play-history.js";
 import { matchesRelease, normalizeSearch } from "./release-search.js";
 import "./navigation.js";
+import { setupPeriodNavigation } from "./period-navigation.js";
 
 const artistForm = document.querySelector("#artist-form");
 const artistList = document.querySelector("#artist-list");
 const artistCount = document.querySelector("#artist-count");
 const releaseList = document.querySelector("#releases");
-const monthlyView = new URLSearchParams(window.location.search).get("view") === "monthly";
+let monthlyView = new URLSearchParams(window.location.search).get("view") === "monthly";
 const monthlySearch = document.querySelector("#monthly-search");
 let sortOrder = "desc";
 
@@ -39,8 +40,10 @@ function mondayFor(date) {
 function setCurrentPeriod() {
   const today = new Date().toISOString().slice(0, 10);
   const input = document.querySelector("#week");
+  const previous = input.value;
+  const anchor = previous ? (previous.length === 7 ? `${previous}-01` : previous) : today;
   input.type = monthlyView ? "month" : "date";
-  input.value = monthlyView ? today.slice(0, 7) : mondayFor(today);
+  input.value = monthlyView ? anchor.slice(0, 7) : mondayFor(anchor);
   document.querySelector("#period-label").textContent = monthlyView ? "Month" : "Week of";
   document.querySelector("#period-heading").textContent = monthlyView ? "MONTHLY RELEASES" : "WEEKLY RELEASES";
   document.querySelector("#monthly-search-container").hidden = !monthlyView;
@@ -96,6 +99,7 @@ async function loadArtists() {
 }
 
 let loadedReleases = [];
+let latestReleaseRequest = 0;
 
 function filterReleases() {
   if (!monthlyView || !loadedReleases.length) return;
@@ -116,11 +120,19 @@ function filterReleases() {
 }
 
 async function loadReleases() {
+  const requestId = ++latestReleaseRequest;
+  const requestedMonthlyView = monthlyView;
   const period = document.querySelector("#week").value;
   const sort = document.querySelector("#sort").value;
-  const data = await api(
-    `/api/releases?${monthlyView ? "month" : "week"}=${encodeURIComponent(period)}&sort=${sort}&order=${sortOrder}`,
-  );
+  let data;
+  try {
+    data = await api(`/api/releases?${requestedMonthlyView ? "month" : "week"}=${encodeURIComponent(period)}&sort=${sort}&order=${sortOrder}`);
+  } catch (error) {
+    if (requestId !== latestReleaseRequest) return;
+    throw error;
+  }
+  if (requestId !== latestReleaseRequest) return;
+  setMessage(document.querySelector("#release-message"), "");
   const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
   if (monthlyView) {
     document.querySelector("#week-caption").textContent = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${data.month_start}T00:00:00.000Z`));
@@ -367,6 +379,14 @@ document.querySelector("#order").addEventListener("click", (event) => {
 });
 
 setCurrentPeriod();
+setupPeriodNavigation(document, window, (view) => {
+  monthlyView = view === "monthly";
+  setCurrentPeriod();
+  loadedReleases = [];
+  releaseList.replaceChildren();
+  setMessage(document.querySelector("#release-message"), "Loading releases…");
+  loadReleases().catch((error) => setMessage(document.querySelector("#release-message"), error.message, true));
+});
 document.addEventListener("artists:changed", () => {
   refreshDashboard().catch((error) => setMessage(document.querySelector("#artist-message"), error.message, true));
 });
