@@ -1,6 +1,6 @@
 import { cleanSoundCloudUrl } from "./soundcloud-url.js";
 import { renderPlayHistory } from "./play-history.js";
-import { matchesRelease, normalizeSearch } from "./release-search.js";
+import { matchesRelease, matchesReleaseType, normalizeSearch } from "./release-search.js";
 import "./navigation.js";
 import { setupPeriodNavigation } from "./period-navigation.js";
 import { periodForView } from "./period-selection.js";
@@ -11,6 +11,7 @@ const artistCount = document.querySelector("#artist-count");
 const releaseList = document.querySelector("#releases");
 let monthlyView = new URLSearchParams(window.location.search).get("view") === "monthly";
 const monthlySearch = document.querySelector("#monthly-search");
+const releaseType = document.querySelector("#release-type");
 let sortOrder = "desc";
 const selectedPeriods = { weekly: "", monthly: "" };
 
@@ -98,12 +99,12 @@ let loadedReleases = [];
 let latestReleaseRequest = 0;
 
 function filterReleases() {
-  if (!monthlyView || !loadedReleases.length) return;
-  const query = normalizeSearch(monthlySearch.value);
+  if (!loadedReleases.length) return;
+  const query = monthlyView ? normalizeSearch(monthlySearch.value) : "";
   let matches = 0;
   releaseList.querySelectorAll(".release-card").forEach((card, index) => {
     const release = loadedReleases[index];
-    const visible = matchesRelease(release, query);
+    const visible = matchesReleaseType(release, releaseType.value) && matchesRelease(release, query);
     card.hidden = !visible;
     if (!visible) return;
     matches++;
@@ -283,15 +284,13 @@ async function loadReleases() {
     }
     releaseList.append(card);
   }
-  if (monthlyView) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state search-empty";
-    empty.setAttribute("role", "status");
-    empty.hidden = true;
-    empty.innerHTML = '<h3>No matching releases</h3><p>Try a different artist or song.</p>';
-    releaseList.append(empty);
-    filterReleases();
-  }
+  const empty = document.createElement("div");
+  empty.className = "empty-state search-empty";
+  empty.setAttribute("role", "status");
+  empty.hidden = true;
+  empty.innerHTML = '<h3>No matching releases</h3><p>Try changing the filters or search.</p>';
+  releaseList.append(empty);
+  filterReleases();
 }
 
 async function refreshDashboard() {
@@ -366,6 +365,7 @@ document.querySelector("#admin-logout")?.addEventListener("click", async () => {
 
 document.querySelector("#week").addEventListener("change", loadReleases);
 monthlySearch.addEventListener("input", filterReleases);
+releaseType.addEventListener("change", filterReleases);
 document.querySelector("#sort").addEventListener("change", loadReleases);
 document.querySelector("#order").addEventListener("click", (event) => {
   sortOrder = sortOrder === "desc" ? "asc" : "desc";

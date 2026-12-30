@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchesRelease } from "../public/release-search.js";
+import { matchesRelease, matchesReleaseType } from "../public/release-search.js";
 
 describe("monthly release search", () => {
   const release = { artist_name: "GCCDKID", title: "First Collection", tracks: [{ title: "Samurai Sayar" }, { title: "آهنگ" }] };
@@ -15,5 +15,16 @@ describe("monthly release search", () => {
 
   it("handles singles without a track list", () => {
     expect(matchesRelease({ artist_name: "Artist", title: "Single" }, "single")).toBe(true);
+  });
+
+  it("filters singles and collections while showing all by default", () => {
+    const single = { release_type: "single" };
+    const album = { release_type: "album", collection_type: "ep" };
+    expect(matchesReleaseType(single, "all")).toBe(true);
+    expect(matchesReleaseType(album, "all")).toBe(true);
+    expect(matchesReleaseType(single, "single")).toBe(true);
+    expect(matchesReleaseType(album, "single")).toBe(false);
+    expect(matchesReleaseType(album, "collection")).toBe(true);
+    expect(matchesReleaseType(single, "collection")).toBe(false);
   });
 });
