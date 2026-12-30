@@ -12,6 +12,7 @@ const releaseList = document.querySelector("#releases");
 let monthlyView = new URLSearchParams(window.location.search).get("view") === "monthly";
 const monthlySearch = document.querySelector("#monthly-search");
 const releaseType = document.querySelector("#release-type");
+let selectedReleaseType = "all";
 let sortOrder = "desc";
 const selectedPeriods = { weekly: "", monthly: "" };
 
@@ -104,7 +105,7 @@ function filterReleases() {
   let matches = 0;
   releaseList.querySelectorAll(".release-card").forEach((card, index) => {
     const release = loadedReleases[index];
-    const visible = matchesReleaseType(release, releaseType.value) && matchesRelease(release, query);
+    const visible = matchesReleaseType(release, selectedReleaseType) && matchesRelease(release, query);
     card.hidden = !visible;
     if (!visible) return;
     matches++;
@@ -365,7 +366,15 @@ document.querySelector("#admin-logout")?.addEventListener("click", async () => {
 
 document.querySelector("#week").addEventListener("change", loadReleases);
 monthlySearch.addEventListener("input", filterReleases);
-releaseType.addEventListener("change", filterReleases);
+releaseType.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-release-type]");
+  if (!button || !releaseType.contains(button)) return;
+  selectedReleaseType = button.dataset.releaseType;
+  releaseType.querySelectorAll("button[data-release-type]").forEach((item) => {
+    item.setAttribute("aria-pressed", String(item === button));
+  });
+  filterReleases();
+});
 document.querySelector("#sort").addEventListener("change", loadReleases);
 document.querySelector("#order").addEventListener("click", (event) => {
   sortOrder = sortOrder === "desc" ? "asc" : "desc";

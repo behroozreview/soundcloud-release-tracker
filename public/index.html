@@ -54,14 +54,14 @@
                 <span>Search artists or songs</span>
                 <input id="monthly-search" type="search" placeholder="Artist or song" autocomplete="off">
               </label>
-              <label class="release-type-filter">
+              <div class="release-type-filter">
                 <span>Release type</span>
-                <select id="release-type">
-                  <option value="all">All releases</option>
-                  <option value="single">Singles</option>
-                  <option value="collection">Collections</option>
-                </select>
-              </label>
+                <div id="release-type" class="release-type-toggle" role="group" aria-label="Release type">
+                  <button type="button" data-release-type="all" aria-pressed="true">All</button>
+                  <button type="button" data-release-type="single" aria-pressed="false">Singles</button>
+                  <button type="button" data-release-type="collection" aria-pressed="false">Collections</button>
+                </div>
+              </div>
               <label class="sort-filter">
                 <span>Sort by</span>
                 <select id="sort">
