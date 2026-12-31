@@ -141,6 +141,7 @@ h1 em { color: var(--orange); font-weight: 600; }
 .history-grid { stroke: var(--line); stroke-width: 1; }
 .history-line { stroke: var(--orange); stroke-width: 3; }
 .history-line-historical { stroke-dasharray: 5 4; }
+.history-line-flagged { stroke: #b64435; stroke-width: 5; }
 .history-point { fill: var(--orange); }
 .history-axis { fill: var(--muted); font-family: "DM Sans", sans-serif; font-size: 11px; }
 .history-details { color: var(--muted); font-size: 11px; }

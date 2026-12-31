@@ -25,6 +25,8 @@ describe("admin authentication", () => {
     ["POST", "/api/admin/discovery/assess"],
     ["POST", "/api/admin/discovery/soundcloud%3Ausers%3A123/add"],
     ["POST", "/api/admin/discovery/soundcloud%3Ausers%3A123/dismiss"],
+    ["GET", "/api/admin/play-activity"],
+    ["POST", "/api/admin/play-activity/dismiss"],
   ])("rejects unauthenticated %s %s", async (method, path) => {
     const response = await worker.fetch(new Request(`https://tracker.test${path}`, { method }),
       { ADMIN_PASSWORD: "secret" } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
@@ -1224,5 +1226,43 @@ describe("GET /api/statistics/release-counts", () => {
     expect(queries).toHaveLength(2);
     expect((await request("?year=1392")).status).toBe(400);
     expect((await request("?year=2999")).status).toBe(400);
+  });
+});
+
+describe("admin play activity review", () => {
+  it("lists flags privately and dismisses a selected flag", async () => {
+    const executions: Array<{ sql: string; args: unknown[] }> = [];
+    const env = {
+      ADMIN_PASSWORD: "a-long-test-password",
+      DB: {
+        prepare(sql: string) {
+          let args: unknown[] = [];
+          return {
+            bind(...values: unknown[]) { args = values; return this; },
+            async all() { return { results: [{ release_id: "track:1", kind: "jump" }] }; },
+            async run() { executions.push({ sql, args }); return { meta: { changes: 1 } }; },
+          };
+        },
+      },
+    } as unknown as Parameters<typeof worker.fetch>[1];
+    const context = {} as Parameters<typeof worker.fetch>[2];
+    const login = await worker.fetch(new Request("https://tracker.test/api/admin/login", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: env.ADMIN_PASSWORD }),
+    }), env, context);
+    const cookie = login.headers.get("Set-Cookie")!.split(";", 1)[0];
+    const list = await worker.fetch(new Request("https://tracker.test/api/admin/play-activity", { headers: { Cookie: cookie } }), env, context);
+    expect(list.status).toBe(200);
+    expect(list.headers.get("Cache-Control")).toBe("no-store");
+    expect(await list.json()).toEqual({ flags: [{ release_id: "track:1", kind: "jump" }] });
+    const dismissed = await worker.fetch(new Request("https://tracker.test/api/admin/play-activity/dismiss", {
+      method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ release_id: "track:1", snapshot_day: "2026-12-05", kind: "jump" }),
+    }), env, context);
+    expect(dismissed.status).toBe(200);
+    expect(executions[0].args.slice(1)).toEqual(["track:1", "2026-12-05", "jump"]);
+    const invalid = await worker.fetch(new Request("https://tracker.test/api/admin/play-activity/dismiss", {
+      method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: "null",
+    }), env, context);
+    expect(invalid.status).toBe(400);
   });
 });

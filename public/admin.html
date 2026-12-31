@@ -78,6 +78,18 @@
           <div id="discovery-list" class="discovery-list" aria-live="polite"></div>
         </section>
 
+        <section class="panel discovery-panel" aria-labelledby="activity-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">PRIVATE REVIEW</p>
+              <h2 id="activity-title">Unusual play activity</h2>
+            </div>
+          </div>
+          <p class="muted">Unusual changes in recent play counts are not proof of fake plays. Up to 28 days of history are checked when the next daily snapshot is recorded.</p>
+          <p id="play-activity-message" class="message" role="status"></p>
+          <div id="play-activity-list" class="discovery-list" aria-live="polite"></div>
+        </section>
+
         <section class="releases-section">
           <div class="section-heading release-heading">
             <div>
@@ -126,5 +138,6 @@
     </main>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/discovery.js"></script>
+    <script type="module" src="/play-activity.js"></script>
   </body>
 </html>

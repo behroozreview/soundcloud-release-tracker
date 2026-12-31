@@ -47,4 +47,15 @@ describe("play history chart", () => {
       "2026-12-25: 7 plays", "2026-12-26: 11 plays", "2026-12-28: 20 plays",
     ]);
   });
+
+  it("highlights the flagged interval in the admin chart", () => {
+    vi.stubGlobal("document", { createElement: (name) => new Element(name), createElementNS: (_, name) => new Element(name) });
+    const container = new Element("div");
+    renderPlayHistory(container, [
+      { snapshot_day: "2026-12-25", playback_count: 7 },
+      { snapshot_day: "2026-12-26", playback_count: 800 },
+    ], { highlightDay: "2026-12-26" });
+    const chart = container.children.find((item) => item.name === "svg");
+    expect(chart.children.filter((item) => item.attributes.class === "history-line history-line-flagged")).toHaveLength(1);
+  });
 });

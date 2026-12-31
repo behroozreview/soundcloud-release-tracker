@@ -10,6 +10,7 @@ import {
 import { canonicalProfile, listDiscoveryCandidates, runDiscovery, runDiscoveryValidation, verifyDiscoveryCandidate } from "./discovery";
 import { assessDiscoveryCandidates, canUseDiscoveryAi, inspectDiscoveryAi } from "./discovery-ai";
 import { cachedStatistics, StatisticsCacheBusy } from "./statistics-cache";
+import { inspectNewSnapshot } from "./play-activity";
 
 interface Env {
   DB: D1Database;
@@ -241,6 +242,35 @@ async function api(request: Request, env: Env): Promise<Response> {
     );
     response.headers.set("Cache-Control", "no-store");
     return response;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/admin/play-activity") {
+    const result = await env.DB.prepare(
+      `SELECT f.release_id, f.snapshot_day, f.kind, f.previous_day, f.previous_count, f.current_count,
+              f.elapsed_hours, f.baseline_daily, f.baseline_intervals, f.detected_at,
+              r.title, r.permalink_url, r.release_type, a.name AS artist_name
+       FROM play_activity_flags f JOIN releases r ON r.id = f.release_id
+       JOIN artists a ON a.id = r.artist_id
+       WHERE f.dismissed_at IS NULL AND f.snapshot_day >= date('now', '-27 days')
+       ORDER BY f.snapshot_day DESC, f.detected_at DESC LIMIT 100`,
+    ).all();
+    const response = json({ flags: result.results });
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/admin/play-activity/dismiss") {
+    let body: { release_id?: unknown; snapshot_day?: unknown; kind?: unknown };
+    try { body = await request.json() as typeof body; }
+    catch { throw new HttpError("Request body must be valid JSON.", 400); }
+    if (!body || typeof body.release_id !== "string" || typeof body.snapshot_day !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(body.snapshot_day) || (body.kind !== "jump" && body.kind !== "decrease")) {
+      throw new HttpError("Invalid activity flag.", 400);
+    }
+    await env.DB.prepare(
+      "UPDATE play_activity_flags SET dismissed_at = ? WHERE release_id = ? AND snapshot_day = ? AND kind = ? AND dismissed_at IS NULL",
+    ).bind(new Date().toISOString(), body.release_id, body.snapshot_day, body.kind).run();
+    return json({ ok: true });
   }
 
   if (request.method === "GET" && url.pathname === "/api/admin/discovery") {
@@ -558,6 +588,8 @@ async function saveReleases(
   const batchSize = notificationArtistName || recordHistoricalSnapshots ? 50 : 100;
   for (let start = 0; start < releases.length; start += batchSize) {
     const releaseBatch = releases.slice(start, start + batchSize);
+    const snapshotStatements: Array<{ index: number; releaseId: string }> = [];
+    let statementCount = 0;
     const statements = releaseBatch.flatMap((release) => {
       const saveRelease = db
         .prepare(
@@ -589,6 +621,7 @@ async function saveReleases(
         );
       const insertStatements = [saveRelease];
       if (notificationArtistName && release.release_date >= earliestTrackedRelease && release.release_date <= notificationToday) {
+        snapshotStatements.push({ index: statementCount + insertStatements.length, releaseId: release.id });
         insertStatements.push(
           db.prepare(
             `INSERT OR IGNORE INTO release_play_snapshots (release_id, snapshot_day, playback_count, collected_at)
@@ -622,9 +655,18 @@ async function saveReleases(
             ),
         );
       }
+      statementCount += insertStatements.length;
       return insertStatements;
     });
-    await db.batch(statements);
+    const results = await db.batch(statements);
+    for (const snapshot of snapshotStatements) {
+      if (!results[snapshot.index]?.meta?.changes) continue;
+      try {
+        await inspectNewSnapshot(db, snapshot.releaseId, notificationToday, syncedAt);
+      } catch (error) {
+        console.error(`Play activity analysis failed for ${snapshot.releaseId}:`, error);
+      }
+    }
   }
 
   for (const release of releases.filter((item) => item.release_type === "album")) {
@@ -1132,8 +1174,9 @@ export default {
           (request.method === "POST" && url.pathname === "/api/artists") ||
           (request.method === "DELETE" && /^\/api\/artists\/[^/]+$/.test(url.pathname));
         const isDiscoveryRequest = url.pathname === "/api/admin/discovery" || url.pathname.startsWith("/api/admin/discovery/");
+        const isPlayActivityRequest = url.pathname === "/api/admin/play-activity" || url.pathname.startsWith("/api/admin/play-activity/");
         if (
-          (isArtistMutation || isDiscoveryRequest) &&
+          (isArtistMutation || isDiscoveryRequest || isPlayActivityRequest) &&
           !(await hasAdminSession(request, env))
         ) {
           return json({ error: "Admin login required." }, 401);

@@ -9,7 +9,7 @@ function svgElement(name, attributes = {}) {
   return element;
 }
 
-export function renderPlayHistory(container, snapshots) {
+export function renderPlayHistory(container, snapshots, options = {}) {
   container.replaceChildren();
   const heading = document.createElement("p");
   heading.className = "history-heading";
@@ -53,7 +53,8 @@ export function renderPlayHistory(container, snapshots) {
       const previous = snapshots[i - 1], current = snapshots[i];
       const historical = previous.sample_type === "historical" || current.sample_type === "historical";
       if (historical || Date.parse(`${current.snapshot_day}T00:00:00Z`) - Date.parse(`${previous.snapshot_day}T00:00:00Z`) === 86_400_000) {
-        svg.append(svgElement("line", { x1: x(previous), y1: y(previous), x2: x(current), y2: y(current), class: historical ? "history-line history-line-historical" : "history-line" }));
+        const lineClass = current.snapshot_day === options.highlightDay ? "history-line history-line-flagged" : historical ? "history-line history-line-historical" : "history-line";
+        svg.append(svgElement("line", { x1: x(previous), y1: y(previous), x2: x(current), y2: y(current), class: lineClass }));
       }
     }
     for (const point of snapshots) {
