@@ -28,7 +28,20 @@
 
       <section class="intro">
         <h1 class="radar-title">SoundCloud <span class="radar-accent">statistics</span></h1>
-        <p class="lede">The most-played individual songs from the artists on your radar.</p>
+        <p class="lede">Explore releases and the most-played songs from the artists on your radar.</p>
+      </section>
+
+      <section class="stats-chart-panel" aria-labelledby="release-chart-title">
+        <div class="stats-chart-header">
+          <div>
+            <p class="eyebrow">RELEASE ACTIVITY</p>
+            <h2 id="release-chart-title">Releases by year</h2>
+            <p id="release-chart-caption" class="muted">Select a year to see its monthly releases.</p>
+          </div>
+          <button id="release-chart-back" class="stats-chart-back" type="button" hidden>← All years</button>
+        </div>
+        <div id="release-chart" class="stats-chart-scroll" aria-live="polite"></div>
+        <p id="release-chart-message" class="message" role="status"></p>
       </section>
 
       <section class="releases-section leaderboard-section">

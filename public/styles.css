@@ -225,3 +225,25 @@ h1 em { color: var(--orange); font-weight: 600; }
   .topbar-actions { order: 3; flex-basis: 100%; }
   .main-nav { order: 4; }
 }
+
+/* Release activity on the Statistics page */
+.stats-chart-panel { margin-bottom: 32px; padding: 22px; border: 1px solid var(--border, #e5e1d8); border-radius: 12px; background: var(--paper, #fff); }
+.stats-chart-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.stats-chart-header h2 { margin: 0; }
+.stats-chart-back { flex: none; padding: 8px 12px; border: 1px solid #e4d7cb; border-radius: 7px; background: transparent; color: #a44c29; cursor: pointer; font: inherit; font-size: 12px; }
+.stats-chart-back[hidden] { display: none; }
+.stats-chart-scroll { overflow-x: auto; margin-top: 20px; padding-bottom: 4px; }
+.release-chart-inner svg { display: block; width: 100%; overflow: visible; }
+.release-chart-grid { stroke: #e9e5dc; stroke-width: 1; }
+.release-chart-tick { fill: #827e76; font-size: 11px; }
+.release-chart-line { fill: none; stroke: #e46c39; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.release-chart-point { fill: #fff; stroke: #e46c39; stroke-width: 2.5; }
+.release-chart-point.is-selectable { cursor: pointer; }
+.release-chart-labels { display: grid; align-items: center; }
+.release-chart-labels > button, .release-chart-labels > span { min-width: 0; padding: 8px 0; border: 0; background: transparent; color: #706b62; font: inherit; font-size: 11px; text-align: center; }
+.release-chart-labels > * > span, .release-chart-labels strong { display: block; }
+.release-chart-labels strong { margin-top: 3px; color: #45413a; font-weight: 600; }
+.release-chart-labels button { min-height: 40px; color: #a44c29; cursor: pointer; }
+.release-chart-labels button:hover { text-decoration: underline; }
+.release-chart-labels button:focus-visible, .stats-chart-back:focus-visible { outline: 2px solid #e46c39; outline-offset: 2px; }
+@media (max-width: 650px) { .stats-chart-panel { padding: 16px; } .stats-chart-header { gap: 8px; } }

@@ -1173,3 +1173,56 @@ describe("getWeekStart", () => {
     expect(() => getWeekStart("not-a-date")).toThrow("Choose a valid week.");
   });
 });
+
+describe("GET /api/statistics/release-counts", () => {
+  it("counts releases by year or month and reuses the seven-day statistics cache", async () => {
+    const state = new Map<string, string>();
+    const queries: Array<{ sql: string; bindings: unknown[] }> = [];
+    const db = {
+      prepare(sql: string) {
+        let bindings: unknown[] = [];
+        return {
+          bind(...values: unknown[]) { bindings = values; return this; },
+          async first() {
+            if (sql.includes("RETURNING value")) {
+              const [key, value] = bindings.map(String);
+              if (state.has(key)) return null;
+              state.set(key, value);
+              return { value };
+            }
+            if (sql.includes("SELECT value FROM sync_state WHERE key = ?")) {
+              const value = state.get(String(bindings[0]));
+              return value === undefined ? null : { value };
+            }
+            return { value: "2026-12-24T00:00:00Z" };
+          },
+          async run() {
+            const [key, value] = bindings.map(String);
+            if (sql.startsWith("INSERT INTO sync_state")) state.set(key, value);
+            if (sql.startsWith("DELETE FROM sync_state") && state.get(key) === value) state.delete(key);
+            return { meta: { changes: 1 } };
+          },
+          async all() {
+            queries.push({ sql, bindings });
+            return { results: sql.includes("1, 4") ? [{ period: "2024", count: 7 }] : [{ period: "2024-06", count: 3 }] };
+          },
+        };
+      },
+    } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
+    const request = async (suffix = "") => worker.fetch(new Request(`https://tracker.test/api/statistics/release-counts${suffix}`), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    const yearly = await (await request()).json();
+    expect(yearly).toEqual(expect.objectContaining({ year: null, points: [{ period: "2024", count: 7 }] }));
+    expect(await (await request()).json()).toEqual(yearly);
+    expect(queries).toHaveLength(1);
+    expect(queries[0].sql).toContain("FROM releases");
+    expect(queries[0].sql).toContain("date(release_date, '+0 days') = release_date");
+    expect(queries[0].bindings).toEqual(["1900-01-01", `${new Date().getUTCFullYear() + 1}-01-01`]);
+    const monthly = await (await request("?year=2024")).json();
+    expect(monthly).toEqual(expect.objectContaining({ year: "2024", points: [{ period: "2024-06", count: 3 }] }));
+    expect(queries[1].bindings).toEqual(["2024-01-01", "2025-01-01"]);
+    expect(await (await request("?year=2024")).json()).toEqual(monthly);
+    expect(queries).toHaveLength(2);
+    expect((await request("?year=1392")).status).toBe(400);
+    expect((await request("?year=2999")).status).toBe(400);
+  });
+});

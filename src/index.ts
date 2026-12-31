@@ -439,6 +439,26 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({ ready: await isLeaderboardReady(env) });
   }
 
+  if (request.method === "GET" && url.pathname === "/api/statistics/release-counts") {
+    const year = url.searchParams.get("year");
+    if (year !== null && !isValidStatisticsYear(year)) throw new HttpError("Choose a valid release year.", 400);
+    if (!(await isLeaderboardReady(env))) return json({ error: "Statistics will be available after the initial catalog refresh." }, 503);
+    const snapshot = await cachedStatistics(env.DB, `release-counts:${year ?? "yearly"}`, async () => {
+      const start = year === null ? "1900-01-01" : `${year}-01-01`;
+      const end = year === null ? `${new Date().getUTCFullYear() + 1}-01-01` : `${Number(year) + 1}-01-01`;
+      const length = year === null ? 4 : 7;
+      const rows = await env.DB.prepare(
+        `SELECT SUBSTR(release_date, 1, ${length}) AS period, COUNT(*) AS count
+         FROM releases WHERE release_date >= ? AND release_date < ?
+           AND release_date GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'
+           AND date(release_date, '+0 days') = release_date
+         GROUP BY period ORDER BY period ASC`,
+      ).bind(start, end).all<{ period: string; count: number }>();
+      return rows.results.filter((row) => year === null ? isValidStatisticsYear(row.period) : /^\d{4}-(0[1-9]|1[0-2])$/.test(row.period));
+    });
+    return json({ year, points: snapshot.value, updated_at: new Date(snapshot.updatedAt).toISOString() });
+  }
+
   if (request.method === "GET" && url.pathname === "/api/leaderboard") {
     const year = url.searchParams.get("year");
     if (
