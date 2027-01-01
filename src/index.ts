@@ -12,6 +12,7 @@ import { assessDiscoveryCandidates, canUseDiscoveryAi, inspectDiscoveryAi } from
 import { cachedStatistics, StatisticsCacheBusy } from "./statistics-cache";
 import { inspectNewSnapshot } from "./play-activity";
 import { createAdminSession, hasAdminSession, revokeAdminSession, setAdminSessionCookie } from "./admin-session";
+import { cachedPublicResponse, planPublicCache } from "./public-cache";
 
 interface Env {
   DB: D1Database;
@@ -19,6 +20,8 @@ interface Env {
   SOUNDCLOUD_CLIENT_ID: string;
   SOUNDCLOUD_CLIENT_SECRET: string;
   ADMIN_PASSWORD?: string;
+  PUBLIC_API_LIMITER?: RateLimit;
+  ADMIN_LOGIN_LIMITER?: RateLimit;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHANNEL_ID?: string;
   AI?: Ai;
@@ -173,7 +176,9 @@ function isAdminPagePath(pathname: string): boolean {
 
 function getWeekStart(value: string | null): string {
   const date = value ? new Date(`${value}T00:00:00.000Z`) : new Date();
-  if (Number.isNaN(date.getTime())) throw new HttpError("Choose a valid week.", 400);
+  if (Number.isNaN(date.getTime()) || (value && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000") || value.startsWith("9999") || date.toISOString().slice(0, 10) !== value))) {
+    throw new HttpError("Choose a valid week.", 400);
+  }
   const day = date.getUTCDay();
   date.setUTCDate(date.getUTCDate() - ((day + 6) % 7));
   return date.toISOString().slice(0, 10);
@@ -207,6 +212,9 @@ export function hasMoreThanMinimumFollowers(followersCount: number | undefined):
 
 async function api(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
+  if (request.method === "GET" && url.pathname.startsWith("/api/admin/live/")) {
+    url.pathname = url.pathname.replace("/api/admin/live/", "/api/");
+  }
   if (request.method === "POST" && url.pathname === "/api/admin/login") {
     if (!env.ADMIN_PASSWORD) {
       return json({ error: "Admin password is not configured." }, 503);
@@ -454,6 +462,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   const historyPath = url.pathname.match(/^\/api\/releases\/([^/]+)\/play-history$/);
   if (request.method === "GET" && historyPath) {
     const releaseId = decodePathComponent(historyPath[1]);
+    if (releaseId.length > 256) throw new HttpError("Invalid release ID.", 400);
     const snapshots = await env.DB.prepare(
       `SELECT snapshot_day, playback_count, collected_at, sample_type FROM release_play_snapshots
        WHERE release_id = ? ORDER BY snapshot_day ASC`,
@@ -1176,13 +1185,16 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
           (request.method === "DELETE" && /^\/api\/artists\/[^/]+$/.test(url.pathname));
         const isDiscoveryRequest = url.pathname === "/api/admin/discovery" || url.pathname.startsWith("/api/admin/discovery/");
         const isPlayActivityRequest = url.pathname === "/api/admin/play-activity" || url.pathname.startsWith("/api/admin/play-activity/");
+        const isAdminLiveRequest = url.pathname.startsWith("/api/admin/live/");
         if (
-          (isArtistMutation || isDiscoveryRequest || isPlayActivityRequest) &&
+          (isArtistMutation || isDiscoveryRequest || isPlayActivityRequest || isAdminLiveRequest) &&
           !(await hasAdminSession(request, env))
         ) {
           return json({ error: "Admin login required." }, 401);
         }
-        return await api(request, env);
+        const response = await api(request, env);
+        if (isAdminLiveRequest) response.headers.set("Cache-Control", "no-store");
+        return response;
       } catch (error) {
         if (error instanceof StatisticsCacheBusy) return json({ error: error.message }, 503);
         if (error instanceof HttpError) {
@@ -1207,8 +1219,33 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
-    const response = await handleRequest(request, env);
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    const publicApi = request.method === "GET" && (
+      url.pathname === "/api/artists" || url.pathname === "/api/releases" ||
+      url.pathname === "/api/leaderboard" || url.pathname === "/api/leaderboard/status" || url.pathname === "/api/statistics/release-counts" ||
+      /^\/api\/releases\/[^/]+\/play-history$/.test(url.pathname)
+    );
+    const login = request.method === "POST" && url.pathname === "/api/admin/login";
+    const limiter = login ? env.ADMIN_LOGIN_LIMITER : publicApi ? env.PUBLIC_API_LIMITER : undefined;
+    const ip = request.headers.get("CF-Connecting-IP");
+    if (limiter && ip) {
+      try {
+        if (!(await limiter.limit({ key: ip })).success) {
+          const response = json({ error: "Too many requests. Please try again shortly." }, 429);
+          response.headers.set("Retry-After", "60");
+          response.headers.set("Cache-Control", "no-store");
+          auditAction(request, response);
+          return securityHeaders(response);
+        }
+      } catch (error) {
+        console.error("Rate limit check failed:", error);
+        return securityHeaders(json({ error: "Service temporarily unavailable." }, 503));
+      }
+    }
+    const response = publicApi && planPublicCache(request)
+      ? await cachedPublicResponse(request, ctx, () => handleRequest(request, env))
+      : await handleRequest(request, env);
     auditAction(request, response);
     return securityHeaders(response);
   },

@@ -23,6 +23,9 @@ function setMessage(element, text, isError = false) {
 }
 
 async function api(path, options = {}) {
+  if (artistForm && !options.method && (path === "/api/artists" || path.startsWith("/api/releases?") || /^\/api\/releases\/[^/]+\/play-history$/.test(path))) {
+    path = path.replace("/api/", "/api/admin/live/");
+  }
   const response = await fetch(path, {
     ...options,
     headers: {

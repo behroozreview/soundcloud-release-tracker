@@ -26,3 +26,19 @@ crons = ["*/6 * * * *", "1-59/6 * * * *", "2-59/6 * * * *", "15,45 * * * *", "20
 [[routes]]
 pattern = "radar.behrooz.review"
 custom_domain = true
+
+[[ratelimits]]
+name = "PUBLIC_API_LIMITER"
+namespace_id = "2081396371"
+
+  [ratelimits.simple]
+  limit = 120
+  period = 60
+
+[[ratelimits]]
+name = "ADMIN_LOGIN_LIMITER"
+namespace_id = "2081396372"
+
+  [ratelimits.simple]
+  limit = 10
+  period = 60

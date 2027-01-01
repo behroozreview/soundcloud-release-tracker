@@ -58,7 +58,7 @@ async function loadFlags() {
       if (!historyDetails.open || loaded) return;
       history.textContent = "Loading play history…";
       try {
-        const data = await api(`/api/releases/${encodeURIComponent(flag.release_id)}/play-history`);
+        const data = await api(`/api/admin/live/releases/${encodeURIComponent(flag.release_id)}/play-history`);
         const end = Date.parse(`${flag.snapshot_day}T00:00:00Z`);
         const snapshots = data.snapshots.filter((snapshot) => snapshot.sample_type === "daily" && Date.parse(`${snapshot.snapshot_day}T00:00:00Z`) >= end - 27 * 86_400_000 && snapshot.snapshot_day <= flag.snapshot_day);
         renderPlayHistory(history, snapshots, { highlightDay: flag.snapshot_day });

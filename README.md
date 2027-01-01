@@ -26,6 +26,10 @@ Play counts are the current public totals returned by SoundCloud, not a measurem
 
 Leaderboard queries use an indexed canonical-song table maintained by database triggers as releases and collection tracks change. The migration backfills this table from the existing catalog using the same duplicate-selection rules as the original query. Statistics results remain shared snapshots cached for seven days; the materialized table adds database storage and write work during catalog updates.
 
+Public API GET responses also use Cloudflare's per-location Cache API: current and future weeks/months are cached for 15 minutes, older periods for six hours, artist lists and play history for one hour, and Statistics responses for 15 minutes (the underlying Statistics snapshots still refresh after seven days). Cache keys normalize supported parameters. Cache misses, evictions, and requests in other locations can still read D1; concurrent misses are not coalesced. The admin dashboard uses authenticated uncached endpoints so watchlist changes are immediately visible there. Public pages may continue to show an older response until its edge cache expires.
+
+Worker rate-limit bindings protect public API reads at approximately 120 requests per IP per minute and admin logins at 10 per IP per minute. Limits are per Cloudflare location and approximate, not a strict D1 usage cap; users sharing an IP can affect one another. Worker requests still count toward the Workers Free request allowance. Cloudflare WAF zone rules, if configured separately, apply before the Worker.
+
 ## Local development
 
 Requirements: Node.js 20+ and npm.
