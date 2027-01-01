@@ -1,9 +1,20 @@
+import { sessionDatabase } from "./session-database";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, {
   getWeekStart,
   hasMoreThanMinimumFollowers,
   parseProfileInputs,
 } from "../src/index";
+
+function testRequest(input: RequestInfo | URL, init: RequestInit = {}): Request {
+  const headers = new Headers(init.headers);
+  if (init.method && !["GET", "HEAD", "OPTIONS"].includes(init.method.toUpperCase())) {
+    if (!headers.has("Origin")) headers.set("Origin", "https://tracker.test");
+    if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  }
+  return new Request(input, { ...init, headers });
+}
+
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -28,13 +39,13 @@ describe("admin authentication", () => {
     ["GET", "/api/admin/play-activity"],
     ["POST", "/api/admin/play-activity/dismiss"],
   ])("rejects unauthenticated %s %s", async (method, path) => {
-    const response = await worker.fetch(new Request(`https://tracker.test${path}`, { method }),
+    const response = await worker.fetch(testRequest(`https://tracker.test${path}`, { method }),
       { ADMIN_PASSWORD: "secret" } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
     expect(response.status).toBe(401);
   });
   it("fails closed when the admin password is not configured", async () => {
     const response = await worker.fetch(
-      new Request("https://tracker.test/api/admin/login", {
+      testRequest("https://tracker.test/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: "anything" }),
@@ -49,7 +60,7 @@ describe("admin authentication", () => {
 
   it("redirects unauthenticated requests away from admin pages", async () => {
     const response = await worker.fetch(
-      new Request("https://tracker.test/admin"),
+      testRequest("https://tracker.test/admin"),
       {} as Parameters<typeof worker.fetch>[1],
       {} as Parameters<typeof worker.fetch>[2],
     );
@@ -63,6 +74,7 @@ describe("admin authentication", () => {
     const requestedAssets: string[] = [];
     const env = {
       ADMIN_PASSWORD: password,
+      DB: sessionDatabase(),
       ASSETS: {
         fetch: async (request: Request) => {
           requestedAssets.push(new URL(request.url).pathname);
@@ -72,7 +84,7 @@ describe("admin authentication", () => {
     } as Parameters<typeof worker.fetch>[1];
     const context = {} as Parameters<typeof worker.fetch>[2];
     const login = await worker.fetch(
-      new Request("https://tracker.test/api/admin/login", {
+      testRequest("https://tracker.test/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password }),
@@ -89,7 +101,7 @@ describe("admin authentication", () => {
     if (!setCookie) throw new Error("Admin login did not set a session cookie.");
 
     const adminPage = await worker.fetch(
-      new Request("https://tracker.test/admin", {
+      testRequest("https://tracker.test/admin", {
         headers: { Cookie: setCookie.split(";", 1)[0] },
       }),
       env,
@@ -104,7 +116,7 @@ describe("admin authentication", () => {
 
   it("rejects an incorrect admin password", async () => {
     const response = await worker.fetch(
-      new Request("https://tracker.test/api/admin/login", {
+      testRequest("https://tracker.test/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: "wrong-password" }),
@@ -119,7 +131,7 @@ describe("admin authentication", () => {
 
   it("rejects artist mutations without a valid admin session", async () => {
     const response = await worker.fetch(
-      new Request("https://tracker.test/api/artists", {
+      testRequest("https://tracker.test/api/artists", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ profiles: ["123"] }),
@@ -134,7 +146,7 @@ describe("admin authentication", () => {
 
   it("rejects artist deletion without a valid admin session", async () => {
     const response = await worker.fetch(
-      new Request("https://tracker.test/api/artists/soundcloud%3Ausers%3A123", {
+      testRequest("https://tracker.test/api/artists/soundcloud%3Ausers%3A123", {
         method: "DELETE",
       }),
       { ADMIN_PASSWORD: "a-long-test-admin-password" } as Parameters<typeof worker.fetch>[1],
@@ -167,7 +179,7 @@ describe("POST /api/artists", () => {
     vi.stubGlobal("fetch", fetchMock);
     const password = "a-long-test-admin-password";
     const env = {
-      DB: {
+      DB: sessionDatabase({
         prepare: (sql: string) => {
           const statement = {
             bind: () => statement,
@@ -179,14 +191,14 @@ describe("POST /api/artists", () => {
           };
           return statement;
         },
-      },
+      }),
       ADMIN_PASSWORD: password,
       SOUNDCLOUD_CLIENT_ID: "client-id",
       SOUNDCLOUD_CLIENT_SECRET: "client-secret",
     } as Parameters<typeof worker.fetch>[1];
     const context = {} as Parameters<typeof worker.fetch>[2];
     const login = await worker.fetch(
-      new Request("https://tracker.test/api/admin/login", {
+      testRequest("https://tracker.test/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password }),
@@ -198,7 +210,7 @@ describe("POST /api/artists", () => {
     if (!setCookie) throw new Error("Admin login did not set a session cookie.");
 
     const response = await worker.fetch(
-      new Request("https://tracker.test/api/artists", {
+      testRequest("https://tracker.test/api/artists", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -234,7 +246,7 @@ describe("GET /api/releases", () => {
       query = sql;
       return { bind: (id: string) => { boundId = id; return { all: async () => ({ results: snapshots }) }; } };
     } } as unknown as D1Database;
-    const response = await worker.fetch(new Request("https://tracker.test/api/releases/track%3Asoundcloud%3Atracks%3A1/play-history"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    const response = await worker.fetch(testRequest("https://tracker.test/api/releases/track%3Asoundcloud%3Atracks%3A1/play-history"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
     expect(response.status).toBe(200);
     expect(boundId).toBe("track:soundcloud:tracks:1");
     expect(query).toContain("ORDER BY snapshot_day ASC");
@@ -248,14 +260,14 @@ describe("GET /api/releases", () => {
   ])("queries the complete calendar month %s", async (month, start, end) => {
     let bounds: unknown[] = [];
     const db = { prepare: () => ({ bind: (...values: unknown[]) => { bounds = values; return { all: async () => ({ results: [] }) }; } }) } as unknown as D1Database;
-    const response = await worker.fetch(new Request(`https://tracker.test/api/releases?month=${month}`), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    const response = await worker.fetch(testRequest(`https://tracker.test/api/releases?month=${month}`), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
     expect(response.status).toBe(200);
     expect(bounds).toEqual([start, end]);
     expect(await response.json()).toEqual({ month_start: start, releases: [] });
   });
 
   it.each(["2026-13", "2026-00", "2026-2", "0000-01", "9999-12"])("rejects invalid month %s", async (month) => {
-    const response = await worker.fetch(new Request(`https://tracker.test/api/releases?month=${month}`), {} as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    const response = await worker.fetch(testRequest(`https://tracker.test/api/releases?month=${month}`), {} as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
     expect(response.status).toBe(400);
   });
 
@@ -304,7 +316,7 @@ describe("GET /api/releases", () => {
     } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
 
     const response = await worker.fetch(
-      new Request("https://tracker.test/api/releases?week=2026-12-21"),
+      testRequest("https://tracker.test/api/releases?week=2026-12-21"),
       { DB: db } as Parameters<typeof worker.fetch>[1],
       {} as Parameters<typeof worker.fetch>[2],
     );
@@ -375,7 +387,7 @@ describe("GET /api/leaderboard", () => {
     } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
 
     const response = await worker.fetch(
-      new Request("https://tracker.test/api/leaderboard?year=2024"),
+      testRequest("https://tracker.test/api/leaderboard?year=2024"),
       { DB: db } as Parameters<typeof worker.fetch>[1],
       {} as Parameters<typeof worker.fetch>[2],
     );
@@ -394,10 +406,10 @@ describe("GET /api/leaderboard", () => {
     expect(queries[1].sql).toContain("FROM canonical_songs s");
     expect(queries[1].sql).toContain("LIMIT 30");
     expect(queries[1].sql).not.toContain("SUM(");
-    const cachedResponse = await worker.fetch(new Request("https://tracker.test/api/leaderboard?year=2024"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    const cachedResponse = await worker.fetch(testRequest("https://tracker.test/api/leaderboard?year=2024"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
     expect(await cachedResponse.json()).toEqual(data);
     expect(queries).toHaveLength(2);
-    const emptyResponse = await worker.fetch(new Request("https://tracker.test/api/leaderboard?year=1900"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    const emptyResponse = await worker.fetch(testRequest("https://tracker.test/api/leaderboard?year=1900"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
     expect(await emptyResponse.json()).toEqual(expect.objectContaining({ songs: [], year: "1900" }));
     expect(queries).toHaveLength(2);
   });
@@ -405,7 +417,7 @@ describe("GET /api/leaderboard", () => {
   it("rejects malformed and future years", async () => {
     for (const year of ["20xx", "1392", "2999"]) {
       const response = await worker.fetch(
-        new Request(`https://tracker.test/api/leaderboard?year=${year}`),
+        testRequest(`https://tracker.test/api/leaderboard?year=${year}`),
         {} as Parameters<typeof worker.fetch>[1],
         {} as Parameters<typeof worker.fetch>[2],
       );
@@ -422,7 +434,7 @@ describe("leaderboard availability", () => {
       }),
     } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
     const response = await worker.fetch(
-      new Request("https://tracker.test/api/leaderboard/status"),
+      testRequest("https://tracker.test/api/leaderboard/status"),
       { DB: db } as Parameters<typeof worker.fetch>[1],
       {} as Parameters<typeof worker.fetch>[2],
     );
@@ -439,7 +451,7 @@ describe("leaderboard availability", () => {
     } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
     for (const path of ["/leaderboard", "/leaderboard/", "/leaderboard.html", "/stats", "/stats/", "/stats.html"]) {
       const response = await worker.fetch(
-        new Request(`https://tracker.test${path}?year=2025`),
+        testRequest(`https://tracker.test${path}?year=2025`),
         { DB: db } as Parameters<typeof worker.fetch>[1],
         {} as Parameters<typeof worker.fetch>[2],
       );
@@ -456,7 +468,7 @@ describe("leaderboard availability", () => {
       }),
     } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
     const response = await worker.fetch(
-      new Request("https://tracker.test/stats.html"),
+      testRequest("https://tracker.test/stats.html"),
       {
         DB: db,
         ASSETS: {
@@ -475,7 +487,7 @@ describe("leaderboard availability", () => {
 
   it("redirects old leaderboard links to statistics and preserves the year", async () => {
     const db = { prepare: () => ({ first: async () => ({ value: "2026-12-24T00:00:00.000Z" }) }) } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
-    const response = await worker.fetch(new Request("https://tracker.test/leaderboard.html?year=2025"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    const response = await worker.fetch(testRequest("https://tracker.test/leaderboard.html?year=2025"), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe("https://tracker.test/stats?year=2025");
   });
@@ -487,7 +499,7 @@ describe("leaderboard availability", () => {
       }),
     } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
     const response = await worker.fetch(
-      new Request("https://tracker.test/api/leaderboard"),
+      testRequest("https://tracker.test/api/leaderboard"),
       { DB: db } as Parameters<typeof worker.fetch>[1],
       {} as Parameters<typeof worker.fetch>[2],
     );
@@ -1211,7 +1223,7 @@ describe("GET /api/statistics/release-counts", () => {
         };
       },
     } as unknown as Parameters<typeof worker.fetch>[1]["DB"];
-    const request = async (suffix = "") => worker.fetch(new Request(`https://tracker.test/api/statistics/release-counts${suffix}`), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
+    const request = async (suffix = "") => worker.fetch(testRequest(`https://tracker.test/api/statistics/release-counts${suffix}`), { DB: db } as Parameters<typeof worker.fetch>[1], {} as Parameters<typeof worker.fetch>[2]);
     const yearly = await (await request()).json();
     expect(yearly).toEqual(expect.objectContaining({ year: null, points: [{ period: "2024", count: 7 }] }));
     expect(await (await request()).json()).toEqual(yearly);
@@ -1234,7 +1246,7 @@ describe("admin play activity review", () => {
     const executions: Array<{ sql: string; args: unknown[] }> = [];
     const env = {
       ADMIN_PASSWORD: "a-long-test-password",
-      DB: {
+      DB: sessionDatabase({
         prepare(sql: string) {
           let args: unknown[] = [];
           return {
@@ -1243,26 +1255,114 @@ describe("admin play activity review", () => {
             async run() { executions.push({ sql, args }); return { meta: { changes: 1 } }; },
           };
         },
-      },
+      }),
     } as unknown as Parameters<typeof worker.fetch>[1];
     const context = {} as Parameters<typeof worker.fetch>[2];
-    const login = await worker.fetch(new Request("https://tracker.test/api/admin/login", {
+    const login = await worker.fetch(testRequest("https://tracker.test/api/admin/login", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: env.ADMIN_PASSWORD }),
     }), env, context);
     const cookie = login.headers.get("Set-Cookie")!.split(";", 1)[0];
-    const list = await worker.fetch(new Request("https://tracker.test/api/admin/play-activity", { headers: { Cookie: cookie } }), env, context);
+    const list = await worker.fetch(testRequest("https://tracker.test/api/admin/play-activity", { headers: { Cookie: cookie } }), env, context);
     expect(list.status).toBe(200);
     expect(list.headers.get("Cache-Control")).toBe("no-store");
     expect(await list.json()).toEqual({ flags: [{ release_id: "track:1", kind: "jump" }] });
-    const dismissed = await worker.fetch(new Request("https://tracker.test/api/admin/play-activity/dismiss", {
+    const dismissed = await worker.fetch(testRequest("https://tracker.test/api/admin/play-activity/dismiss", {
       method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
       body: JSON.stringify({ release_id: "track:1", snapshot_day: "2026-12-05", kind: "jump" }),
     }), env, context);
     expect(dismissed.status).toBe(200);
     expect(executions[0].args.slice(1)).toEqual(["track:1", "2026-12-05", "jump"]);
-    const invalid = await worker.fetch(new Request("https://tracker.test/api/admin/play-activity/dismiss", {
+    const invalid = await worker.fetch(testRequest("https://tracker.test/api/admin/play-activity/dismiss", {
       method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: "null",
     }), env, context);
     expect(invalid.status).toBe(400);
+  });
+});
+
+describe("security controls", () => {
+  const context = {} as Parameters<typeof worker.fetch>[2];
+  it("revokes only the logged-out random session and invalidates sessions on password rotation and expiry", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2027-01-01T10:00:00Z"));
+    const env = { ADMIN_PASSWORD: "a-long-test-password", DB: sessionDatabase(), ASSETS: { fetch: async () => new Response("admin") } } as unknown as Parameters<typeof worker.fetch>[1];
+    async function login() {
+      const response = await worker.fetch(testRequest("https://tracker.test/api/admin/login", { method: "POST", body: JSON.stringify({ password: env.ADMIN_PASSWORD }) }), env, context);
+      expect(response.status).toBe(200);
+      return response.headers.get("Set-Cookie")!.split(";", 1)[0];
+    }
+    const first = await login();
+    const second = await login();
+    expect(first).not.toEqual(second);
+    expect(first.split("=")[1]).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const admin = (cookie: string) => worker.fetch(testRequest("https://tracker.test/admin", { headers: { Cookie: cookie } }), env, context);
+    expect((await admin(first)).status).toBe(200);
+    const logout = await worker.fetch(testRequest("https://tracker.test/api/admin/logout", { method: "POST", headers: { Cookie: first } }), env, context);
+    expect(logout.headers.get("Set-Cookie")).toContain("Max-Age=0");
+    expect((await admin(first)).status).toBe(302);
+    expect((await admin(second)).status).toBe(200);
+    env.ADMIN_PASSWORD = "rotated-password";
+    expect((await admin(second)).status).toBe(302);
+    const rotated = await login();
+    vi.advanceTimersByTime(12 * 60 * 60 * 1000);
+    expect((await admin(rotated)).status).toBe(302);
+  });
+
+  it("rejects unsafe cross-origin, missing-origin, and non-JSON requests", async () => {
+    const env = { ADMIN_PASSWORD: "secret", DB: sessionDatabase() } as unknown as Parameters<typeof worker.fetch>[1];
+    for (const [headers, expected] of [
+      [{ Origin: "https://sibling.tracker.test", "Content-Type": "application/json" }, 403],
+      [{ "Content-Type": "application/json" }, 403],
+      [{ Origin: "https://tracker.test", "Content-Type": "text/plain" }, 415],
+    ] as Array<[Record<string, string>, number]>) {
+      const response = await worker.fetch(new Request("https://tracker.test/api/admin/login", { method: "POST", headers, body: JSON.stringify({ password: "secret" }) }), env, context);
+      expect(response.status).toBe(expected);
+    }
+  });
+
+  it("rejects a sibling-origin mutation even with a valid admin cookie", async () => {
+    const env = { ADMIN_PASSWORD: "secret", DB: sessionDatabase() } as unknown as Parameters<typeof worker.fetch>[1];
+    const login = await worker.fetch(testRequest("https://tracker.test/api/admin/login", { method: "POST", body: JSON.stringify({ password: "secret" }) }), env, context);
+    const cookie = login.headers.get("Set-Cookie")!.split(";", 1)[0];
+    const response = await worker.fetch(new Request("https://tracker.test/api/admin/play-activity/dismiss", {
+      method: "POST", headers: { Cookie: cookie, Origin: "https://sibling.tracker.test", "Content-Type": "text/plain" },
+      body: JSON.stringify({ release_id: "track:1", snapshot_day: "2026-12-05", kind: "jump" }),
+    }), env, context);
+    expect(response.status).toBe(403);
+  });
+
+  it("returns 400 for unapproved sort keys and malformed encoded IDs", async () => {
+    for (const query of ["bogus", "constructor", "toString", "__proto__"]) {
+      const response = await worker.fetch(testRequest(`https://tracker.test/api/releases?sort=${query}`), {} as Parameters<typeof worker.fetch>[1], context);
+      expect(response.status).toBe(400);
+    }
+    const malformed = await worker.fetch(testRequest("https://tracker.test/api/releases/%E0%A4%A/play-history"), {} as Parameters<typeof worker.fetch>[1], context);
+    expect(malformed.status).toBe(400);
+  });
+
+  it("sets security headers on API responses, redirects, and Worker-served assets", async () => {
+    const env = { ASSETS: { fetch: async () => new Response("ok") } } as unknown as Parameters<typeof worker.fetch>[1];
+    for (const path of ["/api/unknown", "/admin", "/styles.css"]) {
+      const response = await worker.fetch(testRequest(`https://tracker.test${path}`), env, context);
+      expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+      expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+      expect(response.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
+    }
+  });
+
+  it("logs login outcomes and privileged actions without passwords or cookies", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const env = { ADMIN_PASSWORD: "sensitive-password", DB: sessionDatabase() } as unknown as Parameters<typeof worker.fetch>[1];
+      await worker.fetch(testRequest("https://tracker.test/api/admin/login", { method: "POST", headers: { "CF-Connecting-IP": "192.0.2.1" }, body: JSON.stringify({ password: "wrong-secret" }) }), env, context);
+      await worker.fetch(testRequest("https://tracker.test/api/admin/login", { method: "POST", headers: { "CF-Connecting-IP": "192.0.2.1" }, body: JSON.stringify({ password: env.ADMIN_PASSWORD }) }), env, context);
+      const records = log.mock.calls.map(([entry]) => JSON.parse(String(entry)));
+      expect(records).toEqual(expect.arrayContaining([
+        expect.objectContaining({ event: "admin_audit", action: "login", outcome: "http_401", ip: "192.0.2.1" }),
+        expect.objectContaining({ event: "admin_audit", action: "login", outcome: "success", ip: "192.0.2.1" }),
+      ]));
+      expect(JSON.stringify(records)).not.toContain("sensitive-password");
+      expect(JSON.stringify(records)).not.toContain("wrong-secret");
+    } finally { log.mockRestore(); }
   });
 });

@@ -7,7 +7,10 @@ const scan = document.querySelector("#discovery-scan");
 const assess = document.querySelector("#discovery-assess");
 
 async function api(path, options = {}) {
-  const response = await fetch(path, options);
+  const response = await fetch(path, {
+    ...options,
+    headers: { ...(options.method && options.method !== "GET" ? { "Content-Type": "application/json" } : {}), ...options.headers },
+  });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Request failed.");
   return result;

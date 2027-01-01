@@ -11,6 +11,7 @@ import { canonicalProfile, listDiscoveryCandidates, runDiscovery, runDiscoveryVa
 import { assessDiscoveryCandidates, canUseDiscoveryAi, inspectDiscoveryAi } from "./discovery-ai";
 import { cachedStatistics, StatisticsCacheBusy } from "./statistics-cache";
 import { inspectNewSnapshot } from "./play-activity";
+import { createAdminSession, hasAdminSession, revokeAdminSession, setAdminSessionCookie } from "./admin-session";
 
 interface Env {
   DB: D1Database;
@@ -79,8 +80,6 @@ const TELEGRAM_NOTIFICATION_WINDOW_DAYS = 7;
 const TELEGRAM_CLAIM_LEASE_MS = 5 * 60 * 1000;
 const isValidStatisticsYear = (year: string): boolean =>
   /^\d{4}$/.test(year) && Number(year) >= 1900 && Number(year) <= new Date().getUTCFullYear();
-const ADMIN_SESSION_TTL_SECONDS = 12 * 60 * 60;
-const ADMIN_SESSION_COOKIE = "release_tracker_admin";
 
 class HttpError extends Error {
   constructor(
@@ -95,6 +94,54 @@ function json(data: unknown, status = 200): Response {
   return Response.json(data, { status });
 }
 
+function decodePathComponent(value: string): string {
+  try { return decodeURIComponent(value); }
+  catch { throw new HttpError("Invalid URL encoding.", 400); }
+}
+
+function auditAdmin(request: Request, action: string, outcome: string, target?: string): void {
+  console.log(JSON.stringify({ event: "admin_audit", time: new Date().toISOString(), action, outcome,
+    ip: request.headers.get("CF-Connecting-IP") ?? null, ...(target ? { target } : {}) }));
+}
+
+function auditAction(request: Request, response: Response): void {
+  const url = new URL(request.url);
+  if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return;
+  let action: string | null = null;
+  let target: string | undefined;
+  if (url.pathname === "/api/admin/login") action = "login";
+  else if (url.pathname === "/api/admin/logout") action = "logout";
+  else if (url.pathname === "/api/artists" && request.method === "POST") action = "artist.add_batch";
+  else if (url.pathname === "/api/admin/play-activity/dismiss") action = "play_activity.dismiss";
+  else if (url.pathname === "/api/admin/discovery/scan") action = "discovery.scan";
+  else if (url.pathname === "/api/admin/discovery/assess") action = "discovery.assess";
+  else {
+    const match = url.pathname.match(/^\/api\/(?:artists\/([^/]+)|admin\/discovery\/([^/]+)\/(add|dismiss))$/);
+    if (match) {
+      action = match[1] ? "artist.remove" : `discovery.${match[3]}`;
+      try {
+        const decoded = decodeURIComponent(match[1] ?? match[2]);
+        if (/^[A-Za-z0-9:_-]{1,128}$/.test(decoded)) target = decoded;
+      } catch { /* Invalid identifiers are omitted from audit records. */ }
+    }
+  }
+  if (action) auditAdmin(request, action, response.ok ? "success" : `http_${response.status}`, target);
+}
+
+const SECURITY_HEADERS: Record<string, string> = {
+  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https://*.sndcdn.com https://*.soundcloud.com data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Strict-Transport-Security": "max-age=31536000",
+};
+
+function securityHeaders(response: Response): Response {
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 function constantTimeEquals(left: string, right: string): boolean {
   const encoder = new TextEncoder();
   const leftBytes = encoder.encode(left);
@@ -104,56 +151,6 @@ function constantTimeEquals(left: string, right: string): boolean {
     difference |= (leftBytes[index] ?? 0) ^ (rightBytes[index] ?? 0);
   }
   return difference === 0;
-}
-
-async function signAdminSession(issuedAt: string, password: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(password),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signature = new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(issuedAt)),
-  );
-  return btoa(String.fromCharCode(...signature))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
-}
-
-async function hasAdminSession(request: Request, env: Env): Promise<boolean> {
-  if (!env.ADMIN_PASSWORD) return false;
-  const cookie = request.headers
-    .get("Cookie")
-    ?.split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${ADMIN_SESSION_COOKIE}=`))
-    ?.slice(ADMIN_SESSION_COOKIE.length + 1);
-  const [issuedAt, signature, ...extra] = cookie?.split(".") ?? [];
-  if (!issuedAt || !signature || extra.length > 0 || !/^\d+$/.test(issuedAt)) return false;
-
-  const issuedAtSeconds = Number(issuedAt);
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  if (
-    !Number.isSafeInteger(issuedAtSeconds) ||
-    issuedAtSeconds > nowSeconds + 60 ||
-    nowSeconds - issuedAtSeconds > ADMIN_SESSION_TTL_SECONDS
-  ) {
-    return false;
-  }
-
-  return constantTimeEquals(signature, await signAdminSession(issuedAt, env.ADMIN_PASSWORD));
-}
-
-function setAdminSessionCookie(response: Response, value: string): Response {
-  response.headers.set(
-    "Set-Cookie",
-    `${ADMIN_SESSION_COOKIE}=${value}; Path=/; Max-Age=${ADMIN_SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=Strict`,
-  );
-  response.headers.set("Cache-Control", "no-store");
-  return response;
 }
 
 async function fetchAdminAsset(path: string, request: Request, env: Env): Promise<Response> {
@@ -222,26 +219,20 @@ async function api(request: Request, env: Env): Promise<Response> {
       throw new HttpError("Request body must be valid JSON.", 400);
     }
     if (
-      typeof input.password !== "string" ||
+      !input || typeof input.password !== "string" ||
       input.password.length > 1024 ||
       !constantTimeEquals(input.password, env.ADMIN_PASSWORD)
     ) {
       return json({ error: "Invalid password." }, 401);
     }
 
-    const issuedAt = String(Math.floor(Date.now() / 1000));
-    const signature = await signAdminSession(issuedAt, env.ADMIN_PASSWORD);
-    return setAdminSessionCookie(json({ ok: true }), `${issuedAt}.${signature}`);
+    const token = await createAdminSession(env.DB, env.ADMIN_PASSWORD);
+    return setAdminSessionCookie(json({ ok: true }), token);
   }
 
   if (request.method === "POST" && url.pathname === "/api/admin/logout") {
-    const response = json({ ok: true });
-    response.headers.set(
-      "Set-Cookie",
-      `${ADMIN_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`,
-    );
-    response.headers.set("Cache-Control", "no-store");
-    return response;
+    await revokeAdminSession(request, env.DB, env.ADMIN_PASSWORD);
+    return setAdminSessionCookie(json({ ok: true }), "", 0);
   }
 
   if (request.method === "GET" && url.pathname === "/api/admin/play-activity") {
@@ -267,9 +258,10 @@ async function api(request: Request, env: Env): Promise<Response> {
         !/^\d{4}-\d{2}-\d{2}$/.test(body.snapshot_day) || (body.kind !== "jump" && body.kind !== "decrease")) {
       throw new HttpError("Invalid activity flag.", 400);
     }
-    await env.DB.prepare(
+    const result = await env.DB.prepare(
       "UPDATE play_activity_flags SET dismissed_at = ? WHERE release_id = ? AND snapshot_day = ? AND kind = ? AND dismissed_at IS NULL",
     ).bind(new Date().toISOString(), body.release_id, body.snapshot_day, body.kind).run();
+    auditAdmin(request, "play_activity.dismiss_target", result.meta.changes ? "success" : "no_change", body.release_id.slice(0, 128));
     return json({ ok: true });
   }
 
@@ -299,7 +291,7 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   const discoveryAction = url.pathname.match(/^\/api\/admin\/discovery\/([^/]+)\/(add|dismiss)$/);
   if (request.method === "POST" && discoveryAction) {
-    const id = decodeURIComponent(discoveryAction[1]);
+    const id = decodePathComponent(discoveryAction[1]);
     const candidate = await env.DB.prepare(
       "SELECT permalink_url, criteria_exempt FROM discovery_candidates WHERE id = ? AND status = 'pending'",
     ).bind(id).first<{ permalink_url: string; criteria_exempt: number }>();
@@ -360,6 +352,7 @@ async function api(request: Request, env: Env): Promise<Response> {
             })
           : [];
         await saveArtistAndReleases(env.DB, artist, releases);
+        auditAdmin(request, "artist.add", "success", artist.id);
         results.push({
           profile,
           success: true,
@@ -368,6 +361,7 @@ async function api(request: Request, env: Env): Promise<Response> {
           release_sync_deferred: !canSyncReleases,
         });
       } catch (error) {
+        auditAdmin(request, "artist.add", "failure");
         if (!(error instanceof SoundCloudError)) {
           console.error(`Failed to add SoundCloud profile ${profile}:`, error);
         }
@@ -392,7 +386,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   const artistPath = url.pathname.match(/^\/api\/artists\/([^/]+)$/);
   if (request.method === "DELETE" && artistPath) {
     const result = await env.DB.prepare("DELETE FROM artists WHERE id = ?")
-      .bind(decodeURIComponent(artistPath[1]))
+      .bind(decodePathComponent(artistPath[1]))
       .run();
     if (!result.meta.changes) throw new HttpError("Artist not found.", 404);
     return json({ ok: true });
@@ -407,7 +401,9 @@ async function api(request: Request, env: Env): Promise<Response> {
     const periodEnd = new Date(`${periodStart}T00:00:00.000Z`);
     if (month === null) periodEnd.setUTCDate(periodEnd.getUTCDate() + 7);
     else periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
-    const sort = SORT_COLUMNS[url.searchParams.get("sort") ?? "release_date"];
+    const sortKey = url.searchParams.get("sort") ?? "release_date";
+    if (!Object.hasOwn(SORT_COLUMNS, sortKey)) throw new HttpError("Choose a valid sort option.", 400);
+    const sort = SORT_COLUMNS[sortKey];
     const direction = url.searchParams.get("order") === "asc" ? "ASC" : "DESC";
     const releases = await env.DB.prepare(
       `SELECT r.id, r.artist_id, r.release_type, r.title, r.permalink_url, r.artwork_url,
@@ -457,7 +453,7 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   const historyPath = url.pathname.match(/^\/api\/releases\/([^/]+)\/play-history$/);
   if (request.method === "GET" && historyPath) {
-    const releaseId = decodeURIComponent(historyPath[1]);
+    const releaseId = decodePathComponent(historyPath[1]);
     const snapshots = await env.DB.prepare(
       `SELECT snapshot_day, playback_count, collected_at, sample_type FROM release_play_snapshots
        WHERE release_id = ? ORDER BY snapshot_day ASC`,
@@ -1142,8 +1138,7 @@ async function scheduled(env: Env, cron?: string): Promise<void> {
   );
 }
 
-export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+async function handleRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/admin/login") {
       if (request.method !== "GET") return json({ error: "Page not found." }, 404);
@@ -1170,6 +1165,12 @@ export default {
     }
     if (url.pathname.startsWith("/api/")) {
       try {
+        if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
+          if (request.headers.get("Origin") !== url.origin) throw new HttpError("Request origin is not allowed.", 403);
+          if (request.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+            throw new HttpError("Content-Type must be application/json.", 415);
+          }
+        }
         const isArtistMutation =
           (request.method === "POST" && url.pathname === "/api/artists") ||
           (request.method === "DELETE" && /^\/api\/artists\/[^/]+$/.test(url.pathname));
@@ -1203,6 +1204,13 @@ export default {
       }
     }
     return env.ASSETS.fetch(request);
+}
+
+export default {
+  async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
+    const response = await handleRequest(request, env);
+    auditAction(request, response);
+    return securityHeaders(response);
   },
   async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
     await scheduled(env, controller.cron);

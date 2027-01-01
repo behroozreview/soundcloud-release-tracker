@@ -26,7 +26,7 @@ async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
     headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...((options.method && !["GET", "HEAD"].includes(options.method.toUpperCase())) ? { "Content-Type": "application/json" } : {}),
       ...options.headers,
     },
   });

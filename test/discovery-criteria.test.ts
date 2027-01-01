@@ -1,3 +1,4 @@
+import { sessionDatabase } from "./session-database";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => {
@@ -88,14 +89,14 @@ describe("discovery eligibility", () => {
       if (url.pathname === "/resolve") return new Response(null, { status: 302, headers: { Location: `https://api.soundcloud.com/users/${artistId}` } });
       return Response.json({ urn: artistId, username: "artist", permalink_url: "https://soundcloud.com/artist", followers_count: 999 });
     }));
-    const runtimeEnv = { DB: db, ADMIN_PASSWORD: "test", SOUNDCLOUD_CLIENT_ID: "id", SOUNDCLOUD_CLIENT_SECRET: "secret" } as Parameters<typeof worker.fetch>[1];
+    const runtimeEnv = { DB: sessionDatabase(db), ADMIN_PASSWORD: "test", SOUNDCLOUD_CLIENT_ID: "id", SOUNDCLOUD_CLIENT_SECRET: "secret" } as Parameters<typeof worker.fetch>[1];
     const context = {} as Parameters<typeof worker.fetch>[2];
     const login = await worker.fetch(new Request("https://tracker.test/api/admin/login", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: "test" }),
+      method: "POST", headers: { Origin: "https://tracker.test", "Content-Type": "application/json" }, body: JSON.stringify({ password: "test" }),
     }), runtimeEnv, context);
     const cookie = login.headers.get("Set-Cookie")!.split(";")[0];
     const add = worker.fetch(new Request(`https://tracker.test/api/admin/discovery/${encodeURIComponent(artistId)}/add`, {
-      method: "POST", headers: { Cookie: cookie },
+      method: "POST", headers: { Cookie: cookie, Origin: "https://tracker.test", "Content-Type": "application/json" },
     }), runtimeEnv, context);
     expect((await add).status).toBe(422);
     expect(executed.some((sql) => sql.includes("SET eligible = ?"))).toBe(true);
@@ -124,14 +125,14 @@ describe("discovery eligibility", () => {
       if (url.pathname === "/resolve") return new Response(null, { status: 302, headers: { Location: `https://api.soundcloud.com/users/${artistId}` } });
       return Response.json({ urn: artistId, username: "artist", permalink_url: "https://soundcloud.com/artist", followers_count: 99 });
     }));
-    const runtimeEnv = { DB: db, ADMIN_PASSWORD: "test", SOUNDCLOUD_CLIENT_ID: "id", SOUNDCLOUD_CLIENT_SECRET: "secret" } as Parameters<typeof worker.fetch>[1];
+    const runtimeEnv = { DB: sessionDatabase(db), ADMIN_PASSWORD: "test", SOUNDCLOUD_CLIENT_ID: "id", SOUNDCLOUD_CLIENT_SECRET: "secret" } as Parameters<typeof worker.fetch>[1];
     const context = {} as Parameters<typeof worker.fetch>[2];
     const login = await worker.fetch(new Request("https://tracker.test/api/admin/login", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: "test" }),
+      method: "POST", headers: { Origin: "https://tracker.test", "Content-Type": "application/json" }, body: JSON.stringify({ password: "test" }),
     }), runtimeEnv, context);
     const cookie = login.headers.get("Set-Cookie")!.split(";")[0];
     const response = await worker.fetch(new Request(`https://tracker.test/api/admin/discovery/${encodeURIComponent(artistId)}/add`, {
-      method: "POST", headers: { Cookie: cookie },
+      method: "POST", headers: { Cookie: cookie, Origin: "https://tracker.test", "Content-Type": "application/json" },
     }), runtimeEnv, context);
     expect(response.status).toBe(200);
     expect(executed.some((sql) => sql.includes("SET eligibility_attempted_at"))).toBe(false);
